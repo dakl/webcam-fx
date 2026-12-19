@@ -192,6 +192,49 @@ final class SlingRingTests: XCTestCase {
         XCTAssertNil(ring.portal)
     }
 
+    /// Pose for a few frames, then a circle drawn with `drawing(i)` as the right hand at step i (nil: lost).
+    private func circleAfterPose(_ ring: inout SlingRing, drawing: (Int, SIMD2<Float>) -> Hand?) {
+        let still = hand(isRight: false, at: [900, 360])
+        var now = 0.0
+        for _ in 0..<4 {
+            _ = ring.update(smoothed: [hand(at: [480, 300]), still], raw: [], imageHeight: 720, now: now)
+            now += 1.0 / 30
+        }
+        for (i, p) in circle(center: [400, 300], radius: 80, steps: 30).dropFirst().enumerated() {
+            let hands = [drawing(i, p), still].compactMap { $0 }
+            _ = ring.update(smoothed: hands, raw: [], imageHeight: 720, now: now)
+            now += 1.0 / 30
+        }
+    }
+
+    func testCircleStillOpensWhenTheDrawingHandLosesTheShape() {
+        var ring = SlingRing()
+        // Halfway round, ring and little finger come out: not the pose, but the index still points.
+        circleAfterPose(&ring) { i, p in hand(out: i < 10 ? [true, true, false, false] : [true, true, true, true], at: p) }
+
+        XCTAssertNotNil(ring.portal)
+    }
+
+    func testCircleStillOpensAfterAShortTrackingDropout() {
+        var ring = SlingRing()
+        circleAfterPose(&ring) { i, p in (12..<17).contains(i) ? nil : hand(at: p) }
+
+        XCTAssertNotNil(ring.portal)
+    }
+
+    func testAFistEndsThePoseAfterTheHoldTime() {
+        var ring = SlingRing()
+        let still = hand(isRight: false, at: [900, 360])
+        let fist = hand(out: [false, false, false, false], at: [480, 300])
+        for i in 0..<4 { _ = ring.update(smoothed: [hand(at: [480, 300]), still], raw: [], imageHeight: 720, now: Double(i) / 30) }
+        XCTAssertTrue(ring.armed)
+        _ = ring.update(smoothed: [fist, still], raw: [], imageHeight: 720, now: 0.5)
+        XCTAssertTrue(ring.armed)  // within the hold time
+        _ = ring.update(smoothed: [fist, still], raw: [], imageHeight: 720, now: 0.2 + SlingRing.holdSeconds)
+
+        XCTAssertFalse(ring.armed)
+    }
+
     func testPortalStaysOpenWhenHandsDrop() {
         var ring = SlingRing()
         _ = drawCircles(&ring, turns: 1)

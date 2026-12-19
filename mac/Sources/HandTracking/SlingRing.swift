@@ -34,6 +34,10 @@ public enum HandShape {
     public static func isCurled(_ hand: Hand, finger: Int) -> Bool { reach(hand, finger: finger) < curledRatio }
     public static func isThumbOut(_ hand: Hand) -> Bool { flatCm(hand.world[4], hand.world[5]) > thumbOutCm }
 
+    /// Looser, for a hand that already made the portal pose: the index finger still points out. A
+    /// hand that draws a circle moves fast and blurs, so its other fingers often fail the full test.
+    public static func isDrawing(_ hand: Hand) -> Bool { reach(hand, finger: 0) > 1.05 }
+
     /// The portal pose: thumb, index and middle finger out; ring and little finger folded.
     public static func isPortalPose(_ hand: Hand) -> Bool {
         isThumbOut(hand) && isExtended(hand, finger: 0) && isExtended(hand, finger: 1)
@@ -145,6 +149,8 @@ public struct Portal: Equatable {
 /// The whole gesture: pose, circle, growth and snap.
 public struct SlingRing {
     public static let poseFrames = 3  // frames in a row in the pose, so one noisy frame does not arm it
+    public static let holdSeconds = 1.0  // a posed hand stays posed this long after it loses the shape
+    public static let lostSeconds = 0.4  // a hand that tracking loses this briefly keeps its pose and circle
     public static let sizeFromLoop: Float = 2.5  // the portal is this much bigger than the drawn circle
     public static let growth: Float = 1.3  // each more circle makes it this much bigger
     public static let maxRadius: Float = 0.48  // share of the picture's height
@@ -154,14 +160,19 @@ public struct SlingRing {
     public enum Event: Equatable { case opened, grew, closing }
 
     public private(set) var portal: Portal?
-    private var posed: [Bool: Int] = [:]  // frames in the pose, by isRight
+    private var posed: [Bool: Int] = [:]  // frames in a row in the pose, by isRight
+    private var heldUntil: [Bool: Double] = [:]  // a hand counts as posed until then, by isRight
+    private var lastSeen: [Bool: Double] = [:]
+    private var lastNow = 0.0
     private var loops: [Bool: LoopDetector] = [:]
     private var snaps: [Bool: SnapDetector] = [:]
 
     public init() {}
 
     /// Both hands hold the portal pose: a circle now opens a portal or makes it bigger.
-    public var armed: Bool { posed.count == 2 && posed.values.allSatisfy { $0 >= Self.poseFrames } }
+    /// A hand stays posed for `holdSeconds` after it loses the shape, and longer while its index finger
+    /// still points out, so drawing the circle does not undo the pose.
+    public var armed: Bool { [true, false].allSatisfy { (heldUntil[$0] ?? -.infinity) >= lastNow } }
 
     /// The portal or the pose is on: the finger frame and the pinches stay off.
     public var isActive: Bool { portal != nil || armed }
@@ -169,13 +180,25 @@ public struct SlingRing {
     /// Feed one frame. `smoothed` gives steadier circles; `raw` keeps the speed a snap needs.
     public mutating func update(smoothed: [Hand], raw: [Hand], imageHeight: Float, now: Double) -> Event? {
         if let closing = portal?.closingAt, now - closing >= Self.closeSeconds { portal = nil }
+        lastNow = now
         for side in [true, false] where !smoothed.contains(where: { $0.isRight == side }) {
-            posed[side] = nil
+            guard now - (lastSeen[side] ?? -.infinity) > Self.lostSeconds else { continue }  // a short dropout
+            (posed[side], heldUntil[side]) = (nil, nil)
             loops[side]?.reset()
             snaps[side]?.reset()
         }
         for hand in smoothed {
-            posed[hand.isRight] = HandShape.isPortalPose(hand) ? posed[hand.isRight, default: 0] + 1 : nil
+            let side = hand.isRight
+            lastSeen[side] = now
+            if HandShape.isPortalPose(hand) {
+                posed[side, default: 0] += 1
+                if posed[side]! >= Self.poseFrames { heldUntil[side] = now + Self.holdSeconds }
+            } else {
+                posed[side] = nil
+                if let until = heldUntil[side], until >= now, HandShape.isDrawing(hand) {
+                    heldUntil[side] = now + Self.holdSeconds
+                }
+            }
         }
         var event: Event?
         if armed {
