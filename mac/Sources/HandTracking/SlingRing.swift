@@ -38,6 +38,17 @@ public enum HandShape {
     /// hand that draws a circle moves fast and blurs, so its other fingers often fail the full test.
     public static func isDrawing(_ hand: Hand) -> Bool { reach(hand, finger: 0) > 1.05 }
 
+    /// For the terminal: each part of the pose test, with its number and limit.
+    public static func describe(_ hand: Hand) -> String {
+        let r = (0..<4).map { reach(hand, finger: $0) }
+        func mark(_ ok: Bool) -> String { ok ? "ok" : "NO" }
+        return String(
+            format: "thumb %.1f cm (min %.1f) %@, index %.2f %@, middle %.2f %@ (min %.2f), ring %.2f %@, little %.2f %@ (max %.2f)",
+            flatCm(hand.world[4], hand.world[5]), thumbOutCm, mark(isThumbOut(hand)), r[0], mark(r[0] > extendedRatio),
+            r[1], mark(r[1] > extendedRatio), extendedRatio, r[2], mark(r[2] < curledRatio), r[3], mark(r[3] < curledRatio),
+            curledRatio)
+    }
+
     /// The portal pose: thumb, index and middle finger out; ring and little finger folded.
     public static func isPortalPose(_ hand: Hand) -> Bool {
         isThumbOut(hand) && isExtended(hand, finger: 0) && isExtended(hand, finger: 1)
@@ -53,10 +64,10 @@ public struct Loop: Equatable {
 
 /// Finds a closed circle in a fingertip's recent path.
 public struct LoopDetector {
-    public static let windowSeconds = 2.0  // a circle must take less than this
-    public static let minTurn: Float = 1.75 * .pi  // the path must turn at least this far around its middle
-    public static let maxGap: Float = 0.6  // end at most this many radii from the start
-    public static let maxSpread: Float = 0.4  // radius standard deviation, as a share of the mean radius
+    public static let windowSeconds = 2.5  // a circle must take less than this
+    public static let minTurn: Float = 1.6 * .pi  // the path must turn at least this far around its middle
+    public static let maxGap: Float = 0.8  // end at most this many radii from the start
+    public static let maxSpread: Float = 0.5  // radius standard deviation, as a share of the mean radius
     public static let minRadius: Float = 0.04  // share of the picture's height
 
     private var points: [(p: SIMD2<Float>, t: Double)] = []
@@ -80,25 +91,53 @@ public struct LoopDetector {
 
     public mutating func reset() { points.removeAll() }
 
+    /// How round a path is: its middle, mean radius, how much the radius varies and how far the
+    /// ends are apart (both as shares of the radius), and how far it turns round its middle.
+    struct Shape {
+        var center: SIMD2<Float>, radius: Float, spread: Float, gap: Float, turn: Float
+
+        init(_ path: [SIMD2<Float>]) {
+            center = path.reduce(SIMD2<Float>(), +) / Float(path.count)
+            let c = center
+            let radii = path.map { p -> Float in
+                let d = p - c
+                return (d * d).sum().squareRoot()
+            }
+            radius = radii.reduce(0, +) / Float(radii.count)
+            let r = max(radius, 1e-3)
+            spread = (radii.reduce(0) { $0 + ($1 - r) * ($1 - r) } / Float(radii.count)).squareRoot() / r
+            let d = path.last! - path.first!
+            gap = (d * d).sum().squareRoot() / r
+            turn = 0
+            for (a, b) in zip(path, path.dropFirst()) {
+                let (da, db) = (a - c, b - c)
+                turn += normalizeAngle(atan2(db.y, db.x) - atan2(da.y, da.x))
+            }
+            turn = abs(turn)
+        }
+    }
+
     static func loop(_ path: [SIMD2<Float>], minRadius: Float) -> Loop? {
-        let center = path.reduce(SIMD2<Float>(), +) / Float(path.count)
-        let radii = path.map { p -> Float in
-            let d = p - center
-            return (d * d).sum().squareRoot()
-        }
-        let mean = radii.reduce(0, +) / Float(radii.count)
-        guard mean >= minRadius else { return nil }
-        let variance = radii.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Float(radii.count)
-        guard variance.squareRoot() <= maxSpread * mean else { return nil }
-        let gap = path.last! - path.first!
-        guard (gap * gap).sum().squareRoot() <= maxGap * mean else { return nil }
-        var turn: Float = 0
-        for (a, b) in zip(path, path.dropFirst()) {
-            let (da, db) = (a - center, b - center)
-            turn += normalizeAngle(atan2(db.y, db.x) - atan2(da.y, da.x))
-        }
-        guard abs(turn) >= minTurn else { return nil }
-        return Loop(center: center, radius: mean)
+        let shape = Shape(path)
+        guard shape.radius >= minRadius, shape.spread <= maxSpread, shape.gap <= maxGap, shape.turn >= minTurn
+        else { return nil }
+        return Loop(center: shape.center, radius: shape.radius)
+    }
+
+    /// For the terminal: why the last `windowSeconds` of the path are not a circle. Nil when the path
+    /// turned less than half a circle, which is just a hand that moves.
+    public func miss(imageHeight: Float) -> String? {
+        guard points.count >= 8 else { return nil }
+        let s = Shape(points.map(\.p))
+        guard s.turn >= .pi else { return nil }
+        func check(_ ok: Bool) -> String { ok ? "ok" : "NO" }
+        let minR = Self.minRadius * imageHeight
+        return String(
+            format:
+                "circle missed: turn %.2f of %.2f turns %@, roundness %.2f (max %.2f) %@, ends apart %.2f (max %.2f) %@, radius %.0f px (min %.0f) %@",
+            s.turn / (2 * .pi), Self.minTurn / (2 * .pi), check(s.turn >= Self.minTurn), s.spread, Self.maxSpread,
+            check(s.spread <= Self.maxSpread), s.gap, Self.maxGap, check(s.gap <= Self.maxGap), s.radius, minR,
+            check(s.radius >= minR))
     }
 }
 
@@ -164,6 +203,12 @@ public struct SlingRing {
     private var heldUntil: [Bool: Double] = [:]  // a hand counts as posed until then, by isRight
     private var lastSeen: [Bool: Double] = [:]
     private var lastNow = 0.0
+
+    /// What the gesture saw on the last frame, for the terminal: pose changes, arming, missed circles.
+    public private(set) var notes: [String] = []
+    private var poseShown: [Bool: (ok: Bool, at: Double)] = [:]
+    private var armedShown = false
+    private var missShownAt = -Double.infinity
     private var loops: [Bool: LoopDetector] = [:]
     private var snaps: [Bool: SnapDetector] = [:]
 
@@ -181,6 +226,7 @@ public struct SlingRing {
     public mutating func update(smoothed: [Hand], raw: [Hand], imageHeight: Float, now: Double) -> Event? {
         if let closing = portal?.closingAt, now - closing >= Self.closeSeconds { portal = nil }
         lastNow = now
+        notes = []
         for side in [true, false] where !smoothed.contains(where: { $0.isRight == side }) {
             guard now - (lastSeen[side] ?? -.infinity) > Self.lostSeconds else { continue }  // a short dropout
             (posed[side], heldUntil[side]) = (nil, nil)
@@ -190,7 +236,14 @@ public struct SlingRing {
         for hand in smoothed {
             let side = hand.isRight
             lastSeen[side] = now
-            if HandShape.isPortalPose(hand) {
+            let ok = HandShape.isPortalPose(hand)
+            // A change, at most every half second, so a hand on the edge of the pose does not flood the terminal.
+            if poseShown[side].map({ $0.ok != ok && now - $0.at >= 0.5 }) ?? true {
+                poseShown[side] = (ok, now)
+                let name = side ? "right hand" : "left hand"
+                notes.append(ok ? "\(name): pose ok" : "\(name): not the pose: \(HandShape.describe(hand))")
+            }
+            if ok {
                 posed[side, default: 0] += 1
                 if posed[side]! >= Self.poseFrames { heldUntil[side] = now + Self.holdSeconds }
             } else {
@@ -200,12 +253,22 @@ public struct SlingRing {
                 }
             }
         }
+        if armed != armedShown {
+            armedShown = armed
+            notes.append(armed ? "armed: draw a circle" : "not armed")
+        }
         var event: Event?
         if armed {
             for hand in smoothed {
                 let tip = SIMD2(hand.landmarks[8].x, hand.landmarks[8].y)
                 guard let loop = loops[hand.isRight, default: .init()].update(tip, imageHeight: imageHeight, now: now)
-                else { continue }
+                else {
+                    if now - missShownAt >= 1, let miss = loops[hand.isRight]?.miss(imageHeight: imageHeight) {
+                        missShownAt = now
+                        notes.append("\(hand.isRight ? "right" : "left") hand \(miss)")
+                    }
+                    continue
+                }
                 event = drew(loop, imageHeight: imageHeight, now: now)
             }
         } else {

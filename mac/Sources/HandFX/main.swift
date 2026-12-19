@@ -440,6 +440,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let hands = raw.map { smoothers[$0.isRight, default: HandSmoother()]($0, at: time) }
 
         let ringEvent = gesturesOn && portalMode ? slingRing.update(smoothed: hands, raw: raw, imageHeight: Float(height), now: time) : nil
+        if gesturesOn, portalMode { for note in slingRing.notes { print("ring: \(note)") } }
+        if let ringEvent { print("ring: \(ringEvent)") }
         if let ringEvent, let tip = hands.first?.landmarks[8] {
             let text = ["opened": "portal", "grew": "bigger", "closing": "snap"]["\(ringEvent)"] ?? ""
             flash = FlashHelp(text: text, at: CGPoint(x: CGFloat(tip.x), y: CGFloat(tip.y)), started: now)

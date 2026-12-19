@@ -72,6 +72,25 @@ final class LoopDetectorTests: XCTestCase {
         XCTAssertEqual(found[0].radius, 80, accuracy: 6)
     }
 
+    func testAlmostClosedCircleIsALoop() {
+        var detector = LoopDetector()
+        let found = circle(center: [400, 300], radius: 80, steps: 30, turns: 0.88).enumerated().compactMap {
+            detector.update($1, imageHeight: 720, now: Double($0) / 30)
+        }
+
+        XCTAssertEqual(found.count, 1)
+    }
+
+    func testMissSaysWhichCheckFailed() {
+        var detector = LoopDetector()
+        for (i, p) in circle(center: [400, 300], radius: 10, steps: 30).enumerated() {
+            _ = detector.update(p, imageHeight: 720, now: Double(i) / 30)
+        }
+        let miss = detector.miss(imageHeight: 720) ?? ""
+
+        XCTAssertTrue(miss.contains("radius 10 px (min 29) NO"), miss)
+    }
+
     func testHalfCircleIsNotALoop() {
         var detector = LoopDetector()
         let found = circle(center: [400, 300], radius: 80, steps: 15, turns: 0.5).enumerated().compactMap {
