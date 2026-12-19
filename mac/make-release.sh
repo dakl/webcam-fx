@@ -6,12 +6,13 @@
 # app-specific password from appleid.apple.com):
 #   xcrun notarytool store-credentials handfx-notary --apple-id <your Apple ID> --team-id <team ID>
 #
-# --no-notarise stops after the signed DMG.
+# --no-notarise stops after the signed DMG. TEAM_ID=<team ID> sets the team.
 set -euo pipefail
 cd "${0:A:h}"
 PROFILE=${NOTARY_PROFILE:-handfx-notary}
 ./fetch-onnxruntime.sh
-TEAM_ID=$(defaults read com.apple.dt.Xcode IDEProvisioningTeamByIdentifier | awk '/teamID = / {gsub(/[";]/, "", $3); print $3; exit}')
+# Xcode 27 no longer saves the team where this looks: pass TEAM_ID=<team ID> then.
+TEAM_ID=${TEAM_ID:-$({ defaults read com.apple.dt.Xcode IDEProvisioningTeamByIdentifier 2>/dev/null || true; } | awk '/teamID = / {gsub(/[";]/, "", $3); print $3; exit}')}
 [[ -n "$TEAM_ID" ]] || { echo "No team in Xcode > Settings > Accounts"; exit 1; }
 TEAM_ID=$TEAM_ID xcodegen generate --quiet
 
