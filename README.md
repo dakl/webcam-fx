@@ -51,6 +51,32 @@ The gap is measured across the picture only, because the hand model estimates
 depth badly. The window shows a gauge for each hand, for example
 "next effect: pinch 1.5 cm more".
 
+### Portal and jump
+
+Portal mode (toolbar **Portal**, or key `p`) replaces the finger frame.
+
+- **Open a portal:** on both hands, hold the thumb, index and middle finger
+  out and fold the other two. Draw a circle with one hand. More circles make
+  the portal bigger. Snap your fingers to close it.
+- **Jump in:** press `j`, or click **Jump in**. If no portal is open, one opens
+  beside you. Lean or walk into the portal. Your body shows only inside the
+  portal and on the room side of its middle line, so you go through and are
+  gone.
+- **Pull me in:** press `j` again if you stay in your chair. The portal pulls
+  you in: you shrink into its middle.
+- **Gone:** the portal closes and the empty room stays. You are hidden, also
+  when you sit back down. Press `j` (**Come back**) and you come out of a
+  portal.
+
+The empty room comes from a picture of the room that HandFX learns in portal
+mode, from the parts where you are not. Before you jump, move out of the
+picture once, or move around, so it sees the wall behind you. Where it has
+never seen the room, it fills in a blur.
+
+The picture inside the portal is
+`~/Library/Application Support/HandFX/portal.mp4`, or `--portal-video`. Without
+it, HandFX draws a simple beach.
+
 ### With the mouse
 
 - Drag in the picture to draw a frame. A drawn frame has priority over the
@@ -63,6 +89,8 @@ depth badly. The window shows a gauge for each hand, for example
 
 | Control | What it does |
 |---------|--------------|
+| Frame / Portal | Selects the finger frame or the sling ring portal. |
+| Jump in | Portal mode only. The same as key `j`; its name shows the next step. |
 | Effect | Selects the effect. For **pixel art**, two more menus select the palette (ENDESGA 32, Sweetie 16, PICO-8, Game Boy, 1-bit) and the block size (32 to 128 blocks across). For **ascii**, three more menus select the characters (classic, detailed, blocks, dots), the colour (green, amber, white, or the picture's colours) and the number of columns (40 to 160). |
 | Black outside | Makes the picture outside the frame black. |
 | Hand gestures | Off: hands are not tracked, and pinches change nothing. |
@@ -80,6 +108,8 @@ when you quit.
 
 | Key | Action |
 |-----|--------|
+| `p` | Frame mode or portal mode |
+| `j` | Jump into the portal, then pull in, then come back |
 | `n` | Next effect |
 | `b` | Black outside on or off |
 | `g` | Hand gestures on or off |
@@ -141,6 +171,13 @@ installs it in `/Applications`.
 - `--cpu`: run ONNX Runtime on the CPU only.
 - `--check a.png b.png`: print the hands found in pictures, as JSON.
 - `--effects a.png out/`: write every effect, applied to a picture.
+- `--portal a.png out.png`: write a picture with an open portal.
+- `--video in.mp4`: show a video on a loop in the window instead of the camera.
+  Use it to test without a camera, or without camera access.
+- `--jump in.mp4 out.mp4`: write a video of a jump. A portal opens at 0.5 s,
+  `j` comes at 1 s (walk in), at `--pull-at` (default 2.5 s) and at `--back-at`
+  (default 5 s). `--portal-x 0.2` puts the portal at a share of the width.
+  It prints the time each frame takes.
 
 ## Make a release
 

@@ -216,3 +216,15 @@ public struct SlingRing {
         return Float(min(1, max(0, (now - p.openedAt) / Self.openSeconds)))
     }
 }
+
+extension SlingRing {
+    /// Open a portal without the gesture, for the jump.
+    public mutating func open(center: SIMD2<Float>, radius: Float, now: Double) {
+        portal = Portal(center: center, radius: radius, openedAt: now, closingAt: nil)
+    }
+
+    /// Start to close the portal, as a snap does.
+    public mutating func close(now: Double) {
+        if portal != nil, portal?.closingAt == nil { portal?.closingAt = now }
+    }
+}

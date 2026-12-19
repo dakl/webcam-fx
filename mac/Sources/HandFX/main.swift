@@ -16,12 +16,16 @@ import PixelGrid
 //   swift run -c release HandFX --effects a.png out/     render every effect on a picture, for a look
 //   swift run -c release HandFX --portal a.png out.png   render the portal on a picture, for a look
 //   swift run -c release HandFX --portal-video beach.mp4 the video inside the portal
+//   swift run -c release HandFX --video in.mp4           the window with a video on a loop instead of the camera
+//   swift run -c release HandFX --jump in.mp4 out.mp4    render a jump into the portal on a video, for a look
 //
 // Portal mode (toolbar, or key p) swaps the finger frame for the sling ring portal: hold thumb, index and middle finger out and the other two folded, on both
 // hands. Draw a circle with one hand to open a portal; more circles make it bigger. Snap your
 // fingers to close it. The video inside is ~/Library/Application Support/HandFX/portal.mp4.
+// Jump (key j, or the toolbar): walk or lean into the portal and you are gone; j again and it pulls
+// you in; j once more and you come back out. It opens a portal beside you if none is open.
 //
-// Keys in the window: p frame or portal mode, n next effect, b black outside, h hide or show help, s save the camera
+// Keys in the window: p frame or portal mode, j jump into the portal, n next effect, b black outside, h hide or show help, s save the camera
 // picture to mac/captures/, q quit.
 
 setvbuf(stdout, nil, _IOLBF, 0)  // print each line at once, also into a pipe or file
@@ -46,6 +50,11 @@ nonisolated(unsafe) let portalRenderer = PortalRenderer(context: ciContext, vide
 
 if let i = args.firstIndex(of: "--effects"), i + 2 < args.count {
     renderEffects(picture: args[i + 1], into: args[i + 2])
+    exit(0)
+}
+
+if let i = args.firstIndex(of: "--jump"), i + 2 < args.count {
+    renderJump(video: args[i + 1], to: args[i + 2])
     exit(0)
 }
 
@@ -125,6 +134,97 @@ func renderPortal(picture: String, to path: String) {
     print("wrote \(path)")
 }
 
+/// Play a video through a jump, as if from the camera, and write the result: a portal opens beside the
+/// person (or at `--portal-x`, a share of the width) at 0.5 s, j at 1 s (walk in), j at `--pull-at` (default 2.5 s), j at `--back-at` (default 5 s).
+func renderJump(video: String, to path: String) {
+    let asset = AVURLAsset(url: URL(fileURLWithPath: video))
+    let sem = DispatchSemaphore(value: 0)
+    final class Box: @unchecked Sendable { var track: AVAssetTrack? }
+    let box = Box()
+    asset.loadTracks(withMediaType: .video) { tracks, _ in
+        box.track = tracks?.first
+        sem.signal()
+    }
+    sem.wait()
+    guard let track = box.track, let reader = try? AVAssetReader(asset: asset) else { return print("cannot read \(video)") }
+    let output = AVAssetReaderTrackOutput(
+        track: track, outputSettings: [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA])
+    reader.add(output)
+    reader.startReading()
+    let pullAt = option("--pull-at").flatMap(Double.init) ?? 2.5
+    let backAt = option("--back-at").flatMap(Double.init) ?? 5
+    let presses = [1.0, pullAt, backAt].sorted()
+
+    let url = URL(fileURLWithPath: path)
+    try? FileManager.default.removeItem(at: url)
+    var writer: AVAssetWriter?
+    var input: AVAssetWriterInput?
+    var adaptor: AVAssetWriterInputPixelBufferAdaptor?
+    var ring = SlingRing()
+    let director = JumpDirector(context: ciContext)
+    var pressed = 0
+    var frames = 0
+    var spent = 0.0
+    portalRenderer.freezeVideo()
+    while let sample = output.copyNextSampleBuffer(), let buffer = CMSampleBufferGetImageBuffer(sample) {
+        let time = CMSampleBufferGetPresentationTimeStamp(sample)
+        let t = time.seconds
+        let picture = CIImage(cvPixelBuffer: buffer)
+        if writer == nil {
+            let w = try! AVAssetWriter(outputURL: url, fileType: .mp4)
+            let i = AVAssetWriterInput(
+                mediaType: .video,
+                outputSettings: [
+                    AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: Int(picture.extent.width),
+                    AVVideoHeightKey: Int(picture.extent.height),
+                ])
+            let a = AVAssetWriterInputPixelBufferAdaptor(
+                assetWriterInput: i,
+                sourcePixelBufferAttributes: [
+                    kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                    kCVPixelBufferWidthKey as String: Int(picture.extent.width),
+                    kCVPixelBufferHeightKey as String: Int(picture.extent.height),
+                ])
+            w.add(i)
+            w.startWriting()
+            w.startSession(atSourceTime: time)
+            (writer, input, adaptor) = (w, i, a)
+        }
+        let started = CACurrentMediaTime()
+        let person = portalRenderer.personMask(buffer)
+        if t >= 0.5, ring.portal == nil, pressed == 0 {
+            let e = picture.extent
+            let youX = person.flatMap { JumpLayers.centreX($0, context: ciContext) } ?? Float(e.width / 2)
+            let side = youX > Float(e.width / 2) ? Float(e.width) * 0.22 : Float(e.width) * 0.78
+            let x = option("--portal-x").flatMap(Float.init).map { $0 * Float(e.width) } ?? side
+            ring.open(center: SIMD2(x, Float(e.height) * 0.48), radius: JumpDirector.portalRadius * Float(e.height), now: t)
+        }
+        if pressed < presses.count, t >= presses[pressed] {
+            director.press(ring: &ring, extent: picture.extent, now: t)
+            pressed += 1
+            print(String(format: "%.2f s: j, now %@", t, "\(director.steps.phase)"))
+        }
+        let jumped = director.frame(picture: picture, person: person, ring: &ring, renderer: portalRenderer, now: t, clock: t)
+        if let event = jumped.event { print(String(format: "%.2f s: %@", t, "\(event)")) }
+        var image = jumped.image
+        if image == nil, let portal = ring.portal {
+            portalRenderer.step(portal, openness: ring.openness(now: t), now: t)
+            image = portalRenderer.render(picture, portal: portal, openness: ring.openness(now: t), person: person, now: t)
+        }
+        var out: CVPixelBuffer?
+        CVPixelBufferPoolCreatePixelBuffer(nil, adaptor!.pixelBufferPool!, &out)
+        ciContext.render(image ?? picture, to: out!)
+        spent += CACurrentMediaTime() - started
+        frames += 1
+        while !input!.isReadyForMoreMediaData { usleep(1000) }
+        adaptor!.append(out!, withPresentationTime: time)
+    }
+    input?.markAsFinished()
+    writer?.finishWriting { sem.signal() }
+    sem.wait()
+    print(String(format: "wrote %@: %d frames, %.1f ms a frame", path, frames, spent / Double(max(frames, 1)) * 1000))
+}
+
 // MARK: - Live window
 
 /// Hand tracking, gestures and effects for each camera frame. Runs on its own queue.
@@ -137,6 +237,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var menu = PinchMenu(count: effects.all.count)
     private var frame = FingerFrame()
     private var slingRing = SlingRing()
+    private let jump = JumpDirector(context: ciContext)
     private var portalMode = Settings.bool("portalMode", or: false)  // the portal instead of the finger frame
     private var blackOutside = Settings.bool("blackOutside", or: false)
     private var gesturesOn = Settings.bool("gesturesOn", or: true)  // off: hands are not tracked and change nothing
@@ -145,6 +246,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var flash: FlashHelp?
     private var menuAt = CGPoint.zero
     private var lastPicture: CIImage?
+    private var lastTime = 0.0  // the last frame's time, the clock of the sling ring and the jump
     private var fps = 0.0
     private var last = CACurrentMediaTime()
 
@@ -195,6 +297,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     /// the camera queue, which can be busy for a while with a slow effect.
     struct Controls: Equatable {
         var selected = 0, blackOutside = false, gesturesOn = true, showHelp = true, portalMode = false
+        var jumpPhase = JumpButton.idle
         var palette = 0, blocksAcross = 64  // pixel art
         var asciiCharacters = 0, asciiColour = 0, asciiColumns = 80  // ascii
     }
@@ -206,7 +309,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private func publishControls() {
         let c = Controls(
             selected: menu.selected, blackOutside: blackOutside, gesturesOn: gesturesOn,
-            showHelp: showHelp, portalMode: portalMode, palette: Palette.all.firstIndex(of: pixelArt.palette) ?? 0,
+            showHelp: showHelp, portalMode: portalMode, jumpPhase: JumpButton(jump.steps.phase),
+            palette: Palette.all.firstIndex(of: pixelArt.palette) ?? 0,
             blocksAcross: pixelArt.blocksAcross,
             asciiCharacters: AsciiArt.characterSets.firstIndex(of: asciiArt.characters) ?? 0,
             asciiColour: AsciiArt.Colour.allCases.firstIndex(of: asciiArt.colour) ?? 0, asciiColumns: asciiArt.columns)
@@ -244,11 +348,20 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     func setAsciiColumns(_ columns: Int) { change { _ in asciiArt.columns = columns } }
     func setGestures(_ on: Bool) { change { $0.applyGestures(on) } }
     func setPortalMode(_ on: Bool) { change { $0.applyPortalMode(on) } }
+    func pressJump() { change { $0.applyJump() } }
+
+    /// Into portal mode if needed, then the next step of the jump.
+    private func applyJump() {
+        guard let extent = lastPicture?.extent else { return }
+        if !portalMode { applyPortalMode(true) }
+        jump.press(ring: &slingRing, extent: extent, now: lastTime)
+    }
 
     /// Switching mode drops what the other mode was doing: a portal, a frame, a pinch.
     private func applyPortalMode(_ on: Bool) {
         portalMode = on
         (pinches, frame, slingRing, flash) = ([:], FingerFrame(), SlingRing(), nil)
+        jump.reset()
         menu = PinchMenu(count: effects.all.count, selected: menu.selected)
     }
 
@@ -269,6 +382,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         queue.async { [self] in
             switch key {
             case "p": applyPortalMode(!portalMode)
+            case "j": applyJump()
             case "n": menu.selected = (menu.selected + 1) % menu.count
             case "b": blackOutside.toggle()
             case "g": applyGestures(!gesturesOn)
@@ -295,6 +409,23 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     }
 
     func captureOutput(_ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection) {
+        process(sample, time: CMSampleBufferGetPresentationTimeStamp(sample).seconds)
+    }
+
+    private var videoTimer: DispatchSourceTimer?
+
+    /// Play a video file in place of the camera, on a loop, at 30 frames a second (`--video`).
+    func play(video: VideoFrames) {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: 1.0 / 30)
+        timer.setEventHandler { [self] in
+            if let sample = video.next() { process(sample, time: CACurrentMediaTime()) }
+        }
+        videoTimer = timer
+        timer.resume()
+    }
+
+    private func process(_ sample: CMSampleBuffer, time: Double) {
         guard let buffer = CMSampleBufferGetImageBuffer(sample) else { return }
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         let width = CVPixelBufferGetWidth(buffer)
@@ -304,7 +435,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             width: width, height: height, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer))
         let raw = gesturesOn ? (try? tracker.process(image)) ?? [] : []
         CVPixelBufferUnlockBaseAddress(buffer, .readOnly)
-        let time = CMSampleBufferGetPresentationTimeStamp(sample).seconds
+        lastTime = time
         let now = CACurrentMediaTime()
         let hands = raw.map { smoothers[$0.isRight, default: HandSmoother()]($0, at: time) }
 
@@ -322,11 +453,21 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         lastPicture = picture
         let effect = effects.all[menu.selected]
         let composed: CIImage
-        if let portal = slingRing.portal {
+        // Portal mode: the person mask every frame, so the room behind you is learned before a jump.
+        let person = portalMode ? portalRenderer.personMask(buffer) : nil
+        let jumped = jump.frame(
+            picture: picture, person: person, ring: &slingRing, renderer: portalRenderer, now: time, clock: now)
+        if let event = jumped.event {
+            let at = CGPoint(x: picture.extent.midX, y: picture.extent.midY)
+            flash = FlashHelp(text: event == .gone ? "gone" : "back", at: at, started: now)
+        }
+        if let image = jumped.image {
+            composed = image
+        } else if let portal = slingRing.portal {
             let openness = slingRing.openness(now: time)
             portalRenderer.step(portal, openness: openness, now: time)
             composed = portalRenderer.render(
-                picture, portal: portal, openness: openness, person: portalRenderer.personMask(buffer), now: now)
+                picture, portal: portal, openness: openness, person: person, now: now)
         } else {
             composed = compose(picture, frame: box, effect: effect.apply, blackOutside: blackOutside, time: now)
         }
@@ -343,13 +484,15 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             scene.hint = "Move the pinch down or up to pick, open your fingers to keep it"
         } else {
             scene.hint = gesturesOn ? hint(handsSeen: hands.count, frameOK: box != nil) : ""
-            if gesturesOn, portalMode {
+            if portalMode, let jumpHint = jumpHint() {
+                scene.hint = jumpHint
+            } else if gesturesOn, portalMode {
                 scene.hint =
                     slingRing.portal != nil
-                    ? "Snap your fingers to close the portal  ·  draw another circle to make it bigger"
+                    ? "Snap your fingers to close the portal  ·  another circle: bigger  ·  j: jump in"
                     : slingRing.armed
                         ? "Draw a circle with one hand to open a portal"
-                        : "Both hands: thumb, index and middle finger out, the other two folded  ·  p: frame mode"
+                        : "Both hands: thumb, index and middle finger out, the other two folded  ·  j: jump  ·  p: frame mode"
             }
         }
         scene.status = String(
@@ -400,6 +543,16 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 points: hand.landmarks.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) },
                 colour: NSColor(red: 1, green: 0.55, blue: 0.1, alpha: 1), action: "portal",
                 gapCm: Pinch.gapCm(hand), pinched: false, pinchedText: "")
+        }
+    }
+
+    private func jumpHint() -> String? {
+        switch jump.steps.phase {
+        case .idle: nil
+        case .walking: "Lean or walk into the portal  ·  j: let it pull you in"
+        case .pulling: "In you go"
+        case .gone: "You are gone  ·  j: come back"
+        case .returning: "Welcome back"
         }
     }
 
@@ -471,8 +624,16 @@ Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { _ in
     frameView.needsDisplay = true
     toolbar.refresh()
 }
-AVCaptureDevice.requestAccess(for: .video) { ok in
-    guard ok else { return print("Camera access denied. Allow it in System Settings > Privacy & Security > Camera.") }
-    camera.session.startRunning()
+if let path = option("--video") {
+    guard let video = VideoFrames(url: URL(fileURLWithPath: path)) else {
+        print("cannot read \(path)")
+        exit(1)
+    }
+    camera.play(video: video)
+} else {
+    AVCaptureDevice.requestAccess(for: .video) { ok in
+        guard ok else { return print("Camera access denied. Allow it in System Settings > Privacy & Security > Camera.") }
+        camera.session.startRunning()
+    }
 }
 app.run()

@@ -63,13 +63,16 @@ final class PortalRenderer {
         sparks.step(dt: dt, portal: portal, openness: openness)
     }
 
-    func render(_ picture: CIImage, portal: Portal, openness: Float, person: CIImage?, now: Double) -> CIImage {
+    /// `traveller` (you, cut out, during a jump) goes over the beach and under the rim and sparks.
+    func render(
+        _ picture: CIImage, portal: Portal, openness: Float, person: CIImage?, traveller: CIImage? = nil, now: Double
+    ) -> CIImage {
         let extent = picture.extent
         let h = extent.height
         let open = easeOutBack(openness)
         let ry = CGFloat(portal.radius * open)
         let rx = ry * 0.8
-        guard ry > 1 else { return picture }
+        guard ry > 1 else { return traveller.map { $0.composited(over: picture) } ?? picture }
         let c = CGPoint(x: CGFloat(portal.center.x), y: h - CGFloat(portal.center.y))
 
         // Orange light on the room, strongest near the rim.
@@ -84,8 +87,9 @@ final class PortalRenderer {
         let ellipse = radial(.zero, inner: ry * 0.93, outer: ry, colour: CIColor(red: 1, green: 1, blue: 1))
             .transformed(by: CGAffineTransform(scaleX: rx / ry, y: 1).concatenating(CGAffineTransform(translationX: c.x, y: c.y)))
             .cropped(to: extent)
-        let withBeach = inside.applyingFilter(
+        var withBeach = inside.applyingFilter(
             "CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: lit, kCIInputMaskImageKey: ellipse])
+        if let traveller { withBeach = traveller.composited(over: withBeach) }
 
         // Rim and sparks, drawn at half size, then a glow, all added as light.
         let fire = sparks.image(size: extent.size, portal: portal, rx: Float(rx), ry: Float(ry), now: now)
@@ -142,7 +146,7 @@ private func radial(_ c: CGPoint, inner: CGFloat, outer: CGFloat, colour: CIColo
 }
 
 /// 0 → 1 with a small overshoot, so the portal pops open.
-private func easeOutBack(_ t: Float) -> Float {
+func easeOutBack(_ t: Float) -> Float {
     let k: Float = 1.4
     let u = t - 1
     return 1 + (k + 1) * u * u * u + k * u * u
