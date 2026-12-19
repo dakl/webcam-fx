@@ -256,24 +256,60 @@ final class JumpDirector {
 
     /// The `j` key. `extent` is the camera picture's.
     func press(ring: inout SlingRing, extent: CGRect, now: Double) {
-        let (w, h) = (Float(extent.width), Float(extent.height))
+        var delay = 0.0
         switch steps.phase {
-        case .idle:
-            let youX = lastPerson.flatMap { JumpLayers.centreX($0, context: context) } ?? w / 2
-            if ring.portal == nil || ring.portal?.closingAt != nil {
-                // Beside you, on the side with more room.
-                let x = youX > w / 2 ? w * 0.22 : w * 0.78
-                ring.open(center: SIMD2(x, h * 0.48), radius: Self.portalRadius * h, now: now)
-            }
-            roomSideRight = youX > ring.portal!.center.x
-        case .pulling, .gone:
-            if ring.portal == nil || ring.portal?.closingAt != nil, let p = lastPortal {
-                ring.open(center: p.center, radius: p.radius, now: now)
-            }
+        case .idle: prepare(ring: &ring, extent: extent, now: now, openIfShut: true)
+        case .pulling, .gone: delay = reopen(ring: &ring, now: now)
         case .walking, .returning: break
         }
-        steps.press(now: now)
+        steps.press(now: now, returnDelay: delay)
         log(now, " (j)")
+    }
+
+    /// A left-hand snap: the portal closes. In the walk-in, the jump stops too.
+    func leftSnap(ring: inout SlingRing, now: Double) {
+        switch steps.phase {
+        case .idle: ring.close(now: now)
+        case .walking:
+            steps.reset()
+            ring.close(now: now)
+        case .pulling, .gone, .returning: return
+        }
+        log(now, " (left snap)")
+    }
+
+    /// A right-hand snap: through an open portal at once; when you are gone, a portal opens and you
+    /// come back out of it. A snap with no portal and no jump does nothing.
+    func snap(ring: inout SlingRing, extent: CGRect, now: Double) {
+        switch steps.phase {
+        case .idle:
+            guard ring.portal != nil, ring.portal?.closingAt == nil else { return }
+            prepare(ring: &ring, extent: extent, now: now, openIfShut: false)
+            steps.pullIn(now: now)
+        case .walking: steps.pullIn(now: now)
+        case .gone: steps.press(now: now, returnDelay: reopen(ring: &ring, now: now))
+        case .pulling, .returning: return
+        }
+        log(now, " (right snap)")
+    }
+
+    /// Before a jump: a portal beside you if none is open, and which side of it is the room.
+    private func prepare(ring: inout SlingRing, extent: CGRect, now: Double, openIfShut: Bool) {
+        let (w, h) = (Float(extent.width), Float(extent.height))
+        let youX = lastPerson.flatMap { JumpLayers.centreX($0, context: context) } ?? w / 2
+        if openIfShut, ring.portal == nil || ring.portal?.closingAt != nil {
+            // Beside you, on the side with more room.
+            let x = youX > w / 2 ? w * 0.22 : w * 0.78
+            ring.open(center: SIMD2(x, h * 0.48), radius: Self.portalRadius * h, now: now)
+        }
+        if let p = ring.portal { roomSideRight = youX > p.center.x }
+    }
+
+    /// The last portal again, for the way back; returns how long it takes to open.
+    private func reopen(ring: inout SlingRing, now: Double) -> Double {
+        guard ring.portal == nil || ring.portal?.closingAt != nil, let p = lastPortal else { return 0 }
+        ring.open(center: p.center, radius: p.radius, now: now)
+        return SlingRing.openSeconds
     }
 
     /// One frame. `person` is the live mask (white = you). Returns the picture, or nil when no jump is

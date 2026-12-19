@@ -57,7 +57,11 @@ Portal mode (toolbar **Portal**, or key `p`) replaces the finger frame.
 
 - **Open a portal:** on both hands, hold the thumb, index and middle finger
   out and fold the other two. Draw a circle with one hand. More circles make
-  the portal bigger. Snap your fingers to close it.
+  the portal bigger.
+- **Snap the right hand:** with a portal open, the portal pulls you through
+  it, then closes. Snap the right hand again: a portal opens where it was, and
+  you come back out of it.
+- **Snap the left hand:** the open portal closes.
 - **Jump in:** press `j`, or click **Jump in**. If no portal is open, one opens
   beside you. Lean or walk into the portal. Your body shows only inside the
   portal and on the room side of its middle line, so you go through and are

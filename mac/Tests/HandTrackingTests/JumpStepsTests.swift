@@ -28,6 +28,24 @@ final class JumpStepsTests: XCTestCase {
         XCTAssertEqual(jump.phase, .gone(since: 1.1))
     }
 
+    func testPullInSkipsTheWalk() {
+        var jump = Jump()
+        jump.pullIn(now: 2)
+        XCTAssertEqual(jump.phase, .pulling(since: 2))
+        jump.pullIn(now: 2.5)  // nothing while you are pulled
+        XCTAssertEqual(jump.phase, .pulling(since: 2))
+    }
+
+    func testReturnWaitsForThePortalToOpen() {
+        var jump = Jump()
+        jump.pullIn(now: 0)
+        _ = jump.update(visibleShare: 0, now: Jump.pullSeconds)
+        jump.press(now: 5, returnDelay: 0.6)
+        XCTAssertEqual(jump.pull(now: 5.3), 1)  // still gone while the portal opens
+        XCTAssertNil(jump.update(visibleShare: 0, now: 5.6 + Jump.returnSeconds - 0.05))
+        XCTAssertEqual(jump.update(visibleShare: 0, now: 5.6 + Jump.returnSeconds), .back)
+    }
+
     func testWalkingTurnsIntoAPullWhenYouStay() {
         var jump = Jump()
         jump.press(now: 0)

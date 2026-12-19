@@ -20,8 +20,8 @@ import PixelGrid
 //   swift run -c release HandFX --jump in.mp4 out.mp4    render a jump into the portal on a video, for a look
 //
 // Portal mode (toolbar, or key p) swaps the finger frame for the sling ring portal: hold thumb, index and middle finger out and the other two folded, on both
-// hands. Draw a circle with one hand to open a portal; more circles make it bigger. Snap your
-// fingers to close it. The video inside is ~/Library/Application Support/HandFX/portal.mp4.
+// hands. Draw a circle with one hand to open a portal; more circles make it bigger. Snap the
+// right hand to go through it, and again to come back; snap the left hand to close it. The video inside is ~/Library/Application Support/HandFX/portal.mp4.
 // Jump (key j, or the toolbar): walk or lean into the portal and you are gone; stay, or press j
 // again, and it pulls you in; j once more and you come back out. It opens a portal beside you if none is open.
 //
@@ -236,8 +236,15 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var smoothers: [Bool: HandSmoother] = [:]  // by isRight
     private var menu = PinchMenu(count: effects.all.count)
     private var frame = FingerFrame()
-    private var slingRing = SlingRing()
+    private var slingRing = Camera.newRing()
     private let jump = JumpDirector(context: ciContext)
+
+    /// In the app a snap is the jump: through the portal, or back out of one.
+    private static func newRing() -> SlingRing {
+        var ring = SlingRing()
+        ring.snapCloses = false
+        return ring
+    }
     private var portalMode = Settings.bool("portalMode", or: false)  // the portal instead of the finger frame
     private var blackOutside = Settings.bool("blackOutside", or: false)
     private var gesturesOn = Settings.bool("gesturesOn", or: true)  // off: hands are not tracked and change nothing
@@ -360,7 +367,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     /// Switching mode drops what the other mode was doing: a portal, a frame, a pinch.
     private func applyPortalMode(_ on: Bool) {
         portalMode = on
-        (pinches, frame, slingRing, flash) = ([:], FingerFrame(), SlingRing(), nil)
+        (pinches, frame, slingRing, flash) = ([:], FingerFrame(), Camera.newRing(), nil)
         jump.reset()
         menu = PinchMenu(count: effects.all.count, selected: menu.selected)
     }
@@ -375,7 +382,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     /// Off: hands are not tracked, and pinches, the hands' frame and the list are dropped.
     private func applyGestures(_ on: Bool) {
         gesturesOn = on
-        if !on { (pinches, smoothers, frame, slingRing, flash) = ([:], [:], FingerFrame(), SlingRing(), nil) }
+        if !on { (pinches, smoothers, frame, slingRing, flash) = ([:], [:], FingerFrame(), Camera.newRing(), nil) }
     }
 
     func key(_ key: String) {
@@ -442,8 +449,21 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let ringEvent = gesturesOn && portalMode ? slingRing.update(smoothed: hands, raw: raw, imageHeight: Float(height), now: time) : nil
         if gesturesOn, portalMode { for note in slingRing.notes { print("\(timeOfDay()) ring: \(note)") } }
         if let ringEvent { print("\(timeOfDay()) ring: \(ringEvent)") }
+        // Left hand: the portal goes. Right hand: through it, or back out of one.
+        if case .snapped(let isRight) = ringEvent {
+            if isRight {
+                jump.snap(ring: &slingRing, extent: CGRect(x: 0, y: 0, width: width, height: height), now: time)
+            } else {
+                jump.leftSnap(ring: &slingRing, now: time)
+            }
+        }
         if let ringEvent, let tip = hands.first?.landmarks[8] {
-            let text = ["opened": "portal", "grew": "bigger", "closing": "snap"]["\(ringEvent)"] ?? ""
+            let text =
+                switch ringEvent {
+                case .opened: "portal"
+                case .grew: "bigger"
+                case .closing, .snapped: "snap"
+                }
             flash = FlashHelp(text: text, at: CGPoint(x: CGFloat(tip.x), y: CGFloat(tip.y)), started: now)
         }
         // Portal mode has no finger frame, drawn frame or pinches.
@@ -491,7 +511,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             } else if gesturesOn, portalMode {
                 scene.hint =
                     slingRing.portal != nil
-                    ? "Snap your fingers to close the portal  ·  another circle: bigger  ·  j: jump in"
+                    ? "Right hand snap: go through  ·  left hand snap: close  ·  another circle: bigger"
                     : slingRing.armed
                         ? "Draw a circle with one hand to open a portal"
                         : "Both hands: thumb, index and middle finger out, the other two folded  ·  j: jump  ·  p: frame mode"
@@ -551,9 +571,9 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private func jumpHint() -> String? {
         switch jump.steps.phase {
         case .idle: nil
-        case .walking: "Lean or walk into the portal  ·  it pulls you in after 3 s  ·  j: now"
+        case .walking: "Lean or walk into the portal  ·  it pulls you in after 3 s  ·  right snap or j: now"
         case .pulling: "In you go"
-        case .gone: "You are gone  ·  j: come back"
+        case .gone: "You are gone  ·  right hand snap or j: come back"
         case .returning: "Welcome back"
         }
     }

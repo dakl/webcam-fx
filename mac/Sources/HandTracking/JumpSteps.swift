@@ -31,13 +31,23 @@ public struct Jump {
     /// Not idle: the room replaces the live you, and only the cut-out you is drawn.
     public var isOn: Bool { phase != .idle }
 
-    /// The `j` key: in by walking; then pulled in; then out again.
-    public mutating func press(now: Double) {
+    /// The `j` key: in by walking; then pulled in; then out again. You come out `returnDelay` seconds
+    /// after the press, so a portal can open first.
+    public mutating func press(now: Double, returnDelay: Double = 0) {
         switch phase {
         case .idle: phase = .walking(since: now)
         case .walking: phase = .pulling(since: now)
-        case .pulling, .gone: phase = .returning(since: now)
+        case .pulling, .gone: phase = .returning(since: now + returnDelay)
         case .returning: break
+        }
+        lowSince = nil
+    }
+
+    /// A snap with the portal open: pulled in at once, without the walk.
+    public mutating func pullIn(now: Double) {
+        switch phase {
+        case .idle, .walking: phase = .pulling(since: now)
+        case .pulling, .gone, .returning: break
         }
         lowSince = nil
     }

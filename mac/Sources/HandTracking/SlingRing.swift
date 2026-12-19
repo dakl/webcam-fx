@@ -202,7 +202,14 @@ public struct SlingRing {
     public static let closeSeconds = 0.4
     public static let snapAfterSeconds = 1.0  // no snap this soon after a circle: the hand is still settling
 
-    public enum Event: Equatable { case opened, grew, closing }
+    public enum Event: Equatable {
+        case opened, grew, closing
+        case snapped(isRight: Bool)
+    }
+
+    /// True: a snap closes the portal (`.closing`). False: a snap only reports `.snapped` and which
+    /// hand made it, with or without a portal, and the caller decides what it does.
+    public var snapCloses = true
 
     public private(set) var portal: Portal?
     private var posed: [Bool: Int] = [:]  // frames in a row in the pose, by isRight
@@ -281,11 +288,15 @@ public struct SlingRing {
         } else {
             for side in [true, false] { loops[side]?.reset() }
         }
-        if portal != nil, portal?.closingAt == nil {
+        if !snapCloses || (portal != nil && portal?.closingAt == nil) {
             for hand in raw where snaps[hand.isRight, default: .init()].update(hand, imageHeight: imageHeight, now: now) {
                 guard now - lastCircleAt >= Self.snapAfterSeconds else { continue }
-                portal?.closingAt = now
-                event = .closing
+                if snapCloses {
+                    portal?.closingAt = now
+                    event = .closing
+                } else {
+                    event = .snapped(isRight: hand.isRight)
+                }
             }
         }
         return event

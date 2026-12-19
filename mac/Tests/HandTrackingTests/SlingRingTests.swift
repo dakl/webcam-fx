@@ -283,6 +283,19 @@ final class SlingRingTests: XCTestCase {
         XCTAssertNil(ring.portal?.closingAt)
     }
 
+    func testSnapCanReportTheHandAndLeaveThePortalOpen() {
+        var ring = SlingRing()
+        ring.snapCloses = false
+        _ = drawCircles(&ring, turns: 1)
+        let touching = hand(out: [true, true, true, true], isRight: false, thumbTip: [-0.01, -0.175, 0])
+        let snapped = hand(out: [true, false, true, true], isRight: false, thumbTip: [-0.06, -0.14, 0])
+        _ = ring.update(smoothed: [touching], raw: [touching], imageHeight: 720, now: 5)
+        let event = ring.update(smoothed: [snapped], raw: [snapped], imageHeight: 720, now: 5.1)
+
+        XCTAssertEqual(event, .snapped(isRight: false))
+        XCTAssertNil(ring.portal?.closingAt)
+    }
+
     func testSnapClosesThePortal() {
         var ring = SlingRing()
         _ = drawCircles(&ring, turns: 1)
