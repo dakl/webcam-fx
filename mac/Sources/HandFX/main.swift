@@ -14,8 +14,14 @@ import PixelGrid
 //   swift run -c release HandFX --cpu                    ONNX Runtime on the CPU instead of Core ML
 //   swift run -c release HandFX --check a.png b.png      print the hands found in pictures, as JSON lines
 //   swift run -c release HandFX --effects a.png out/     render every effect on a picture, for a look
+//   swift run -c release HandFX --portal a.png out.png   render the portal on a picture, for a look
+//   swift run -c release HandFX --portal-video beach.mp4 the video inside the portal
 //
-// Keys in the window: n next effect, b black outside, h hide or show help, s save the camera
+// Portal mode (toolbar, or key p) swaps the finger frame for the sling ring portal: hold thumb, index and middle finger out and the other two folded, on both
+// hands. Draw a circle with one hand to open a portal; more circles make it bigger. Snap your
+// fingers to close it. The video inside is ~/Library/Application Support/HandFX/portal.mp4.
+//
+// Keys in the window: p frame or portal mode, n next effect, b black outside, h hide or show help, s save the camera
 // picture to mac/captures/, q quit.
 
 setvbuf(stdout, nil, _IOLBF, 0)  // print each line at once, also into a pipe or file
@@ -32,9 +38,19 @@ nonisolated(unsafe) let pixelArt = PixelArt(context: ciContext)  // shared: its 
 nonisolated(unsafe) let asciiArt = AsciiArt(context: ciContext)  // shared: its characters, colour and columns are settings
 nonisolated(unsafe) let effects = Effects(context: ciContext)
 nonisolated(unsafe) let virtualCamera = VirtualCamera()
+let portalVideo =
+    option("--portal-video").map { URL(fileURLWithPath: $0) }
+    ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("HandFX/portal.mp4")
+nonisolated(unsafe) let portalRenderer = PortalRenderer(context: ciContext, video: portalVideo)  // camera queue only
 
 if let i = args.firstIndex(of: "--effects"), i + 2 < args.count {
     renderEffects(picture: args[i + 1], into: args[i + 2])
+    exit(0)
+}
+
+if let i = args.firstIndex(of: "--portal"), i + 2 < args.count {
+    renderPortal(picture: args[i + 1], to: args[i + 2])
     exit(0)
 }
 
@@ -93,6 +109,22 @@ func renderEffects(picture: String, into folder: String) {
     }
 }
 
+/// Write the picture with an open portal in its middle, after a second of sparks.
+func renderPortal(picture: String, to path: String) {
+    guard let image = CIImage(contentsOf: URL(fileURLWithPath: picture)),
+        let cg = ciContext.createCGImage(image, from: image.extent)
+    else { return print("cannot read \(picture)") }
+    let e = image.extent
+    let portal = Portal(
+        center: SIMD2(Float(e.width * 0.5), Float(e.height * 0.5)), radius: Float(e.height * 0.4), openedAt: 0, closingAt: nil)
+    portalRenderer.freezeVideo()
+    for frame in 0...30 { portalRenderer.step(portal, openness: 1, now: Double(frame) / 30) }
+    let out = portalRenderer.render(image, portal: portal, openness: 1, person: portalRenderer.personMask(cg), now: 1)
+    try! ciContext.writePNGRepresentation(
+        of: out, to: URL(fileURLWithPath: path), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+    print("wrote \(path)")
+}
+
 // MARK: - Live window
 
 /// Hand tracking, gestures and effects for each camera frame. Runs on its own queue.
@@ -104,6 +136,8 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private var smoothers: [Bool: HandSmoother] = [:]  // by isRight
     private var menu = PinchMenu(count: effects.all.count)
     private var frame = FingerFrame()
+    private var slingRing = SlingRing()
+    private var portalMode = Settings.bool("portalMode", or: false)  // the portal instead of the finger frame
     private var blackOutside = Settings.bool("blackOutside", or: false)
     private var gesturesOn = Settings.bool("gesturesOn", or: true)  // off: hands are not tracked and change nothing
     private var mouseBox: SIMD4<Float>?  // a frame drawn with the mouse wins over the hands' frame
@@ -160,7 +194,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     /// The settings as of the last change, for the toolbar. It reads this copy and never waits for
     /// the camera queue, which can be busy for a while with a slow effect.
     struct Controls: Equatable {
-        var selected = 0, blackOutside = false, gesturesOn = true, showHelp = true
+        var selected = 0, blackOutside = false, gesturesOn = true, showHelp = true, portalMode = false
         var palette = 0, blocksAcross = 64  // pixel art
         var asciiCharacters = 0, asciiColour = 0, asciiColumns = 80  // ascii
     }
@@ -172,7 +206,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private func publishControls() {
         let c = Controls(
             selected: menu.selected, blackOutside: blackOutside, gesturesOn: gesturesOn,
-            showHelp: showHelp, palette: Palette.all.firstIndex(of: pixelArt.palette) ?? 0,
+            showHelp: showHelp, portalMode: portalMode, palette: Palette.all.firstIndex(of: pixelArt.palette) ?? 0,
             blocksAcross: pixelArt.blocksAcross,
             asciiCharacters: AsciiArt.characterSets.firstIndex(of: asciiArt.characters) ?? 0,
             asciiColour: AsciiArt.Colour.allCases.firstIndex(of: asciiArt.colour) ?? 0, asciiColumns: asciiArt.columns)
@@ -185,6 +219,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         Settings.set("blackOutside", c.blackOutside)
         Settings.set("gesturesOn", c.gesturesOn)
         Settings.set("showHelp", c.showHelp)
+        Settings.set("portalMode", c.portalMode)
         Settings.palette = Palette.all[c.palette].name
         Settings.blocksAcross = c.blocksAcross
         Settings.asciiCharacters = AsciiArt.characterSets[c.asciiCharacters].name
@@ -208,6 +243,14 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     func setAsciiColour(_ index: Int) { change { _ in asciiArt.colour = AsciiArt.Colour.allCases[index] } }
     func setAsciiColumns(_ columns: Int) { change { _ in asciiArt.columns = columns } }
     func setGestures(_ on: Bool) { change { $0.applyGestures(on) } }
+    func setPortalMode(_ on: Bool) { change { $0.applyPortalMode(on) } }
+
+    /// Switching mode drops what the other mode was doing: a portal, a frame, a pinch.
+    private func applyPortalMode(_ on: Bool) {
+        portalMode = on
+        (pinches, frame, slingRing, flash) = ([:], FingerFrame(), SlingRing(), nil)
+        menu = PinchMenu(count: effects.all.count, selected: menu.selected)
+    }
 
     private func change(_ apply: @escaping (Camera) -> Void) {
         queue.async { [self] in
@@ -219,12 +262,13 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     /// Off: hands are not tracked, and pinches, the hands' frame and the list are dropped.
     private func applyGestures(_ on: Bool) {
         gesturesOn = on
-        if !on { (pinches, smoothers, frame, flash) = ([:], [:], FingerFrame(), nil) }
+        if !on { (pinches, smoothers, frame, slingRing, flash) = ([:], [:], FingerFrame(), SlingRing(), nil) }
     }
 
     func key(_ key: String) {
         queue.async { [self] in
             switch key {
+            case "p": applyPortalMode(!portalMode)
             case "n": menu.selected = (menu.selected + 1) % menu.count
             case "b": blackOutside.toggle()
             case "g": applyGestures(!gesturesOn)
@@ -264,14 +308,28 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
         let now = CACurrentMediaTime()
         let hands = raw.map { smoothers[$0.isRight, default: HandSmoother()]($0, at: time) }
 
-        let help = gestures(hands, imageHeight: Float(height), now: now)
+        let ringEvent = gesturesOn && portalMode ? slingRing.update(smoothed: hands, raw: raw, imageHeight: Float(height), now: time) : nil
+        if let ringEvent, let tip = hands.first?.landmarks[8] {
+            let text = ["opened": "portal", "grew": "bigger", "closing": "snap"]["\(ringEvent)"] ?? ""
+            flash = FlashHelp(text: text, at: CGPoint(x: CGFloat(tip.x), y: CGFloat(tip.y)), started: now)
+        }
+        // Portal mode has no finger frame, drawn frame or pinches.
+        let help = portalMode ? portalHelp(hands) : gestures(hands, imageHeight: Float(height), now: now)
         publishControls()
-        let handBox = gesturesOn ? frame.update(hands, now: time) : nil
-        let box = mouseBox ?? handBox
+        let handBox = gesturesOn && !portalMode ? frame.update(hands, now: time) : nil
+        let box = portalMode ? nil : mouseBox ?? handBox
         let picture = CIImage(cvPixelBuffer: buffer)
         lastPicture = picture
         let effect = effects.all[menu.selected]
-        let composed = compose(picture, frame: box, effect: effect.apply, blackOutside: blackOutside, time: now)
+        let composed: CIImage
+        if let portal = slingRing.portal {
+            let openness = slingRing.openness(now: time)
+            portalRenderer.step(portal, openness: openness, now: time)
+            composed = portalRenderer.render(
+                picture, portal: portal, openness: openness, person: portalRenderer.personMask(buffer), now: now)
+        } else {
+            composed = compose(picture, frame: box, effect: effect.apply, blackOutside: blackOutside, time: now)
+        }
         virtualCamera.send(composed, context: ciContext)  // effects, no help, not mirrored
         guard let cg = ciContext.createCGImage(composed, from: picture.extent) else { return }
 
@@ -285,6 +343,14 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
             scene.hint = "Move the pinch down or up to pick, open your fingers to keep it"
         } else {
             scene.hint = gesturesOn ? hint(handsSeen: hands.count, frameOK: box != nil) : ""
+            if gesturesOn, portalMode {
+                scene.hint =
+                    slingRing.portal != nil
+                    ? "Snap your fingers to close the portal  ·  draw another circle to make it bigger"
+                    : slingRing.armed
+                        ? "Draw a circle with one hand to open a portal"
+                        : "Both hands: thumb, index and middle finger out, the other two folded  ·  p: frame mode"
+            }
         }
         scene.status = String(
             format: "%.0f fps · %@ · camera: %@", fps,
@@ -323,6 +389,17 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
                 pinchedText: isEffects
                     ? (menu.isOpen ? "" : "let go: next, hold: list")
                     : "black outside - open to pinch again")
+        }
+    }
+
+    /// Skeletons only: pinches do nothing while the portal is on.
+    private func portalHelp(_ hands: [Hand]) -> [HandHelp] {
+        for side in [true, false] where !hands.contains(where: { $0.isRight == side }) { smoothers[side] = nil }
+        return hands.map { hand in
+            HandHelp(
+                points: hand.landmarks.map { CGPoint(x: CGFloat($0.x), y: CGFloat($0.y)) },
+                colour: NSColor(red: 1, green: 0.55, blue: 0.1, alpha: 1), action: "portal",
+                gapCm: Pinch.gapCm(hand), pinched: false, pinchedText: "")
         }
     }
 
