@@ -296,6 +296,21 @@ final class SlingRingTests: XCTestCase {
         XCTAssertNil(ring.portal?.closingAt)
     }
 
+    func testASecondSnapSoonAfterDoesNothing() {
+        var ring = SlingRing()
+        ring.snapCloses = false
+        let touching = hand(out: [true, true, true, true], thumbTip: [-0.01, -0.175, 0])
+        let snapped = hand(out: [true, false, true, true], thumbTip: [-0.06, -0.14, 0])
+        func snap(at t: Double) -> SlingRing.Event? {
+            _ = ring.update(smoothed: [touching], raw: [touching], imageHeight: 720, now: t)
+            return ring.update(smoothed: [snapped], raw: [snapped], imageHeight: 720, now: t + 0.1)
+        }
+
+        XCTAssertEqual(snap(at: 5), .snapped(isRight: true))
+        XCTAssertNil(snap(at: 5.5))
+        XCTAssertEqual(snap(at: 5 + SlingRing.snapRepeatSeconds), .snapped(isRight: true))
+    }
+
     func testSnapClosesThePortal() {
         var ring = SlingRing()
         _ = drawCircles(&ring, turns: 1)

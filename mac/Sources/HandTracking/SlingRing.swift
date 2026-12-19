@@ -201,6 +201,7 @@ public struct SlingRing {
     public static let openSeconds = 0.6
     public static let closeSeconds = 0.4
     public static let snapAfterSeconds = 1.0  // no snap this soon after a circle: the hand is still settling
+    public static let snapRepeatSeconds = 2.0  // one snap can be seen several times: only the first counts
 
     public enum Event: Equatable {
         case opened, grew, closing
@@ -217,6 +218,7 @@ public struct SlingRing {
     private var lastSeen: [Bool: Double] = [:]
     private var lastNow = 0.0
     private var lastCircleAt = -Double.infinity
+    private var lastSnapAt = -Double.infinity
 
     /// What the gesture saw on the last frame, for the terminal: pose changes, arming, missed circles.
     public private(set) var notes: [String] = []
@@ -290,7 +292,9 @@ public struct SlingRing {
         }
         if !snapCloses || (portal != nil && portal?.closingAt == nil) {
             for hand in raw where snaps[hand.isRight, default: .init()].update(hand, imageHeight: imageHeight, now: now) {
-                guard now - lastCircleAt >= Self.snapAfterSeconds else { continue }
+                guard now - lastCircleAt >= Self.snapAfterSeconds, now - lastSnapAt >= Self.snapRepeatSeconds
+                else { continue }
+                lastSnapAt = now
                 if snapCloses {
                     portal?.closingAt = now
                     event = .closing
