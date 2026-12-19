@@ -16,6 +16,7 @@ import PixelGrid
 //   swift run -c release HandFX --effects a.png out/     render every effect on a picture, for a look
 //   swift run -c release HandFX --portal a.png out.png   render the portal on a picture, for a look
 //   swift run -c release HandFX --portal-video beach.mp4 the video inside the portal
+//   swift run -c release HandFX --places out/            write the ten drawn places in the portal, for a look
 //   swift run -c release HandFX --video in.mp4           the window with a video on a loop instead of the camera
 //   swift run -c release HandFX --jump in.mp4 out.mp4    render a jump into the portal on a video, for a look
 //
@@ -46,10 +47,23 @@ let portalVideo =
     option("--portal-video").map { URL(fileURLWithPath: $0) }
     ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     .appendingPathComponent("HandFX/portal.mp4")
-nonisolated(unsafe) let portalRenderer = PortalRenderer(context: ciContext, video: portalVideo)  // camera queue only
+nonisolated(unsafe) let portalRenderer = PortalRenderer(
+    context: ciContext, video: portalVideo,
+    folder: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("HandFX/portals"))  // camera queue only
 
 if let i = args.firstIndex(of: "--effects"), i + 2 < args.count {
     renderEffects(picture: args[i + 1], into: args[i + 2])
+    exit(0)
+}
+
+if let i = args.firstIndex(of: "--places"), i + 1 < args.count {
+    try? FileManager.default.createDirectory(atPath: args[i + 1], withIntermediateDirectories: true)
+    for (name, image) in PortalScenes.all {
+        let url = URL(fileURLWithPath: args[i + 1]).appendingPathComponent("\(name).png")
+        try! ciContext.writePNGRepresentation(of: image, to: url, format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+        print("wrote \(url.path)")
+    }
     exit(0)
 }
 

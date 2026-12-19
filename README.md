@@ -77,9 +77,13 @@ mode, from the parts where you are not. Before you jump, move out of the
 picture once, or move around, so it sees the wall behind you. Where it has
 never seen the room, it fills in a blur.
 
-The picture inside the portal is
-`~/Library/Application Support/HandFX/portal.mp4`, or `--portal-video`. Without
-it, HandFX draws a simple beach.
+Each new portal shows a place at random, never the same one twice in a row.
+HandFX draws ten places: beach, desert, mountains, night sky, underwater,
+forest, aurora, volcano, city at night and space. To add your own, put videos
+(`.mp4`, `.mov`) or pictures (`.jpg`, `.png`, `.heic`) in
+`~/Library/Application Support/HandFX/portals/`.
+`~/Library/Application Support/HandFX/portal.mp4` and `--portal-video` count
+as places too. The terminal shows the name of each place.
 
 ### With the mouse
 
@@ -176,6 +180,7 @@ installs it in `/Applications`.
 - `--check a.png b.png`: print the hands found in pictures, as JSON.
 - `--effects a.png out/`: write every effect, applied to a picture.
 - `--portal a.png out.png`: write a picture with an open portal.
+- `--places out/`: write the ten drawn places, one PNG each.
 - `--video in.mp4`: show a video on a loop in the window instead of the camera.
   Use it to test without a camera, or without camera access.
 - `--jump in.mp4 out.mp4`: write a video of a jump. A portal opens at 0.5 s,
