@@ -78,12 +78,14 @@ picture once, or move around, so it sees the wall behind you. Where it has
 never seen the room, it fills in a blur.
 
 Each new portal shows a place at random, never the same one twice in a row.
-HandFX draws ten places: beach, desert, mountains, night sky, underwater,
-forest, aurora, volcano, city at night and space. To add your own, put videos
-(`.mp4`, `.mov`) or pictures (`.jpg`, `.png`, `.heic`) in
-`~/Library/Application Support/HandFX/portals/`.
-`~/Library/Application Support/HandFX/portal.mp4` and `--portal-video` count
-as places too. The terminal shows the name of each place.
+The portal for the way back shows the place you jumped to. The places are the
+videos (`.mp4`, `.mov`) and pictures (`.jpg`, `.png`, `.heic`) in
+`~/Library/Application Support/HandFX/portals/`, plus
+`~/Library/Application Support/HandFX/portal.mp4` and `--portal-video`. Free
+clips from [Pexels](https://www.pexels.com/videos/) work well. With no videos
+or pictures, HandFX draws ten places: beach, desert, mountains, night sky,
+underwater, forest, aurora, volcano, city at night and space. The terminal
+shows the name of each place.
 
 ### With the mouse
 

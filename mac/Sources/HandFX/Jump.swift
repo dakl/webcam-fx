@@ -238,6 +238,7 @@ final class JumpDirector {
     private var lastPortal: Portal?
     private var lastPerson: CIImage?
     private var logged = Jump.Phase.idle
+    private var samePlace = false  // a portal for the way back: it shows the place you went to
 
     /// Print each step to the terminal, so a run shows what the jump did.
     private func log(_ now: Double, _ extra: String = "") {
@@ -309,6 +310,7 @@ final class JumpDirector {
     private func reopen(ring: inout SlingRing, now: Double) -> Double {
         guard ring.portal == nil || ring.portal?.closingAt != nil, let p = lastPortal else { return 0 }
         ring.open(center: p.center, radius: p.radius, now: now)
+        samePlace = true
         return SlingRing.openSeconds
     }
 
@@ -338,6 +340,10 @@ final class JumpDirector {
         if event != nil { ring.close(now: now) }  // gone, or back: the portal shuts
         let room = JumpLayers.emptyRoom(picture: picture, person: person, room: plate.room(picture.extent))
         guard let portal = ring.portal else { return (traveller.image.composited(over: room), event) }
+        if samePlace {
+            renderer.keepNextPlace = true
+            samePlace = false
+        }
         renderer.step(portal, openness: openness, now: now)
         let image = renderer.render(
             room, portal: portal, openness: openness, person: nil, traveller: traveller.image, now: clock)

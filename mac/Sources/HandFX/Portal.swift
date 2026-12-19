@@ -25,6 +25,8 @@ final class PortalRenderer {
     private var current = 0
     private var shownFor: Double?  // the openedAt of the portal the current place is for
     private var freeze = false  // a still of each video instead of the playing video
+    /// The next new portal keeps the place: the way back from a jump leads from where you went.
+    var keepNextPlace = false
     private var stills: [Int: CIImage] = [:]
     private var sparks = Sparks()
     private var lastTime: Double?
@@ -35,7 +37,7 @@ final class PortalRenderer {
         return r
     }()
 
-    /// `video` and the videos and pictures in `folder` come first; then the ten drawn places.
+    /// `video` and the videos and pictures in `folder`; the ten drawn places only when there are none.
     init(context: CIContext, video: URL?, folder: URL?) {
         self.context = context
         var places: [Place] = []
@@ -51,7 +53,7 @@ final class PortalRenderer {
             default: break
             }
         }
-        places += PortalScenes.all.map { .still($0.name, $0.image) }
+        if places.isEmpty { places = PortalScenes.all.map { .still($0.name, $0.image) } }
         self.places = places
     }
 
@@ -106,12 +108,19 @@ final class PortalRenderer {
         lastTime = now
         if shownFor != portal.openedAt {
             shownFor = portal.openedAt
-            pickPlace()
+            if keepNextPlace {
+                keepNextPlace = false
+                if case .video(_, let v) = places[current] { v.play() }
+                print("\(timeOfDay()) portal: \(places[current].name) again")
+            } else {
+                pickPlace()
+            }
         }
         sparks.step(dt: dt, portal: portal, openness: openness)
     }
 
-    /// `traveller` (you, cut out, during a jump) goes over the beach and under the rim and sparks.
+    /// `traveller` (you, cut out, during a jump) goes in front of everything, as `person` does, so the
+    /// portal stays behind you when a jump starts.
     func render(
         _ picture: CIImage, portal: Portal, openness: Float, person: CIImage?, traveller: CIImage? = nil, now: Double
     ) -> CIImage {
@@ -135,9 +144,8 @@ final class PortalRenderer {
         let ellipse = radial(.zero, inner: ry * 0.93, outer: ry, colour: CIColor(red: 1, green: 1, blue: 1))
             .transformed(by: CGAffineTransform(scaleX: rx / ry, y: 1).concatenating(CGAffineTransform(translationX: c.x, y: c.y)))
             .cropped(to: extent)
-        var withBeach = inside.applyingFilter(
+        let withBeach = inside.applyingFilter(
             "CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: lit, kCIInputMaskImageKey: ellipse])
-        if let traveller { withBeach = traveller.composited(over: withBeach) }
 
         // Rim and sparks, drawn at half size, then a glow, all added as light.
         let fire = sparks.image(size: extent.size, portal: portal, rx: Float(rx), ry: Float(ry), now: now)
@@ -148,6 +156,7 @@ final class PortalRenderer {
             .cropped(to: extent)
 
         // The person in front, lit a little by the portal.
+        if let traveller { return traveller.composited(over: withFire).cropped(to: extent) }
         guard let person else { return withFire }
         let litPerson = spill.applyingFilter(
             "CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.6)]
