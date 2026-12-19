@@ -28,6 +28,15 @@ final class JumpStepsTests: XCTestCase {
         XCTAssertEqual(jump.phase, .gone(since: 1.1))
     }
 
+    func testWalkingTurnsIntoAPullWhenYouStay() {
+        var jump = Jump()
+        jump.press(now: 0)
+        XCTAssertNil(jump.update(visibleShare: 0.2, now: Jump.walkSeconds - 0.1))
+        XCTAssertEqual(jump.phase, .walking(since: 0))
+        XCTAssertNil(jump.update(visibleShare: 0.2, now: Jump.walkSeconds))
+        XCTAssertEqual(jump.phase, .pulling(since: Jump.walkSeconds))
+    }
+
     func testPullEndsGoneAndReturnEndsBack() {
         var jump = Jump()
         jump.press(now: 0)

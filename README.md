@@ -62,8 +62,8 @@ Portal mode (toolbar **Portal**, or key `p`) replaces the finger frame.
   beside you. Lean or walk into the portal. Your body shows only inside the
   portal and on the room side of its middle line, so you go through and are
   gone.
-- **Pull me in:** press `j` again if you stay in your chair. The portal pulls
-  you in: you shrink into its middle.
+- **Pull me in:** if you are still there after 3 seconds, the portal pulls you
+  in: you shrink into its middle. Press `j` again to start the pull at once.
 - **Gone:** the portal closes and the empty room stays. You are hidden, also
   when you sit back down. Press `j` (**Come back**) and you come out of a
   portal.
@@ -109,7 +109,7 @@ when you quit.
 | Key | Action |
 |-----|--------|
 | `p` | Frame mode or portal mode |
-| `j` | Jump into the portal, then pull in, then come back |
+| `j` | Jump into the portal, then pull in at once, then come back |
 | `n` | Next effect |
 | `b` | Black outside on or off |
 | `g` | Hand gestures on or off |

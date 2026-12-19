@@ -230,6 +230,15 @@ final class JumpDirector {
     private var roomSideRight = true
     private var lastPortal: Portal?
     private var lastPerson: CIImage?
+    private var logged = Jump.Phase.idle
+
+    /// Print each step to the terminal, so a run shows what the jump did.
+    private func log(_ now: Double, _ extra: String = "") {
+        guard steps.phase != logged else { return }
+        logged = steps.phase
+        let name = "\(steps.phase)".split(separator: "(").first ?? ""
+        print(String(format: "jump: %@ at %.2f s%@", String(name), now, extra))
+    }
 
     init(context: CIContext) {
         self.context = context
@@ -257,6 +266,7 @@ final class JumpDirector {
         case .walking, .returning: break
         }
         steps.press(now: now)
+        log(now, " (j)")
     }
 
     /// One frame. `person` is the live mask (white = you). Returns the picture, or nil when no jump is
@@ -268,7 +278,11 @@ final class JumpDirector {
             plate.learn(picture, person: person)
             lastPerson = person
         }
-        guard steps.isOn, let person else { return (nil, nil) }
+        guard steps.isOn else { return (nil, nil) }
+        guard let person else {
+            print("jump: no person mask from Vision")
+            return (nil, nil)
+        }
         if let p = ring.portal { lastPortal = p }
         let openness = ring.openness(now: now)
         let traveller = JumpLayers.traveller(
@@ -277,6 +291,7 @@ final class JumpDirector {
         var share: Float = 0
         if case .walking = steps.phase { share = JumpLayers.share(traveller.mask, context: context) }
         let event = steps.update(visibleShare: share, now: now)
+        log(now, String(format: ", %.1f%% of the picture shows you", share * 100))
         if event != nil { ring.close(now: now) }  // gone, or back: the portal shuts
         let room = JumpLayers.emptyRoom(picture: picture, person: person, room: plate.room(picture.extent))
         guard let portal = ring.portal else { return (traveller.image.composited(over: room), event) }

@@ -10,6 +10,7 @@ public struct Jump {
     public static let returnSeconds = 1.0  // and gives you back this fast
     public static let goneShare: Float = 0.004  // less of you than this share of the picture: gone
     public static let goneSeconds = 0.5  // for this long
+    public static let walkSeconds = 3.0  // still there after this long: the portal pulls you in
     public static let clipSeconds = 0.3  // the portal's edge starts to cut you over this time
 
     public enum Phase: Equatable {
@@ -47,9 +48,10 @@ public struct Jump {
     public mutating func update(visibleShare: Float, now: Double) -> Event? {
         switch phase {
         case .idle, .gone: return nil
-        case .walking:
+        case .walking(let walked):
             guard visibleShare < Self.goneShare else {
                 lowSince = nil
+                if now - walked >= Self.walkSeconds { phase = .pulling(since: now) }
                 return nil
             }
             let since = lowSince ?? now

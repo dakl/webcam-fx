@@ -22,8 +22,8 @@ import PixelGrid
 // Portal mode (toolbar, or key p) swaps the finger frame for the sling ring portal: hold thumb, index and middle finger out and the other two folded, on both
 // hands. Draw a circle with one hand to open a portal; more circles make it bigger. Snap your
 // fingers to close it. The video inside is ~/Library/Application Support/HandFX/portal.mp4.
-// Jump (key j, or the toolbar): walk or lean into the portal and you are gone; j again and it pulls
-// you in; j once more and you come back out. It opens a portal beside you if none is open.
+// Jump (key j, or the toolbar): walk or lean into the portal and you are gone; stay, or press j
+// again, and it pulls you in; j once more and you come back out. It opens a portal beside you if none is open.
 //
 // Keys in the window: p frame or portal mode, j jump into the portal, n next effect, b black outside, h hide or show help, s save the camera
 // picture to mac/captures/, q quit.
@@ -549,7 +549,7 @@ final class Camera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
     private func jumpHint() -> String? {
         switch jump.steps.phase {
         case .idle: nil
-        case .walking: "Lean or walk into the portal  ·  j: let it pull you in"
+        case .walking: "Lean or walk into the portal  ·  it pulls you in after 3 s  ·  j: now"
         case .pulling: "In you go"
         case .gone: "You are gone  ·  j: come back"
         case .returning: "Welcome back"
