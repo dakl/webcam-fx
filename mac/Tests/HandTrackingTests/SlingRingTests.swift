@@ -133,30 +133,38 @@ final class SnapDetectorTests: XCTestCase {
 
     func testTouchThenMiddleFoldedSoonAfterIsASnap() {
         var snap = SnapDetector()
-        _ = snap.update(touching, now: 0)
+        _ = snap.update(touching, imageHeight: 720, now: 0)
 
-        XCTAssertTrue(snap.update(snapped, now: 0.1))
+        XCTAssertTrue(snap.update(snapped, imageHeight: 720, now: 0.1))
     }
 
     func testMiddleFoldedLongAfterTheTouchIsNotASnap() {
         var snap = SnapDetector()
-        _ = snap.update(touching, now: 0)
+        _ = snap.update(touching, imageHeight: 720, now: 0)
 
-        XCTAssertFalse(snap.update(snapped, now: 1.0))
+        XCTAssertFalse(snap.update(snapped, imageHeight: 720, now: 1.0))
     }
 
     func testMiddleFoldedWithoutATouchIsNotASnap() {
         var snap = SnapDetector()
 
-        XCTAssertFalse(snap.update(snapped, now: 0))
+        XCTAssertFalse(snap.update(snapped, imageHeight: 720, now: 0))
+    }
+
+    func testTouchThenOpenWhileTheHandDropsIsNotASnap() {
+        var snap = SnapDetector()
+        _ = snap.update(touching, imageHeight: 720, now: 0)
+        let dropped = hand(out: [true, false, true, true], thumbTip: [-0.06, -0.14, 0], at: [640, 520])
+
+        XCTAssertFalse(snap.update(dropped, imageHeight: 720, now: 0.1))
     }
 
     func testHoldingTheAfterPoseSnapsOnce() {
         var snap = SnapDetector()
-        _ = snap.update(touching, now: 0)
-        _ = snap.update(snapped, now: 0.1)
+        _ = snap.update(touching, imageHeight: 720, now: 0)
+        _ = snap.update(snapped, imageHeight: 720, now: 0.1)
 
-        XCTAssertFalse(snap.update(snapped, now: 0.15))
+        XCTAssertFalse(snap.update(snapped, imageHeight: 720, now: 0.15))
     }
 }
 
@@ -261,6 +269,18 @@ final class SlingRingTests: XCTestCase {
 
         XCTAssertNotNil(ring.portal)
         XCTAssertEqual(ring.openness(now: 5), 1)
+    }
+
+    func testSnapRightAfterTheCircleDoesNotCloseThePortal() {
+        var ring = SlingRing()
+        _ = drawCircles(&ring, turns: 1)  // ends at about 1.13 s
+        let touching = hand(out: [true, true, true, true], thumbTip: [-0.01, -0.175, 0])
+        let snapped = hand(out: [true, false, true, true], thumbTip: [-0.06, -0.14, 0])
+        _ = ring.update(smoothed: [touching], raw: [touching], imageHeight: 720, now: 1.3)
+        let event = ring.update(smoothed: [snapped], raw: [snapped], imageHeight: 720, now: 1.4)
+
+        XCTAssertNil(event)
+        XCTAssertNil(ring.portal?.closingAt)
     }
 
     func testSnapClosesThePortal() {

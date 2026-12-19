@@ -90,6 +90,13 @@ final class RoomPlate {
     }
 }
 
+/// The time of day with tenths, for terminal lines, to match them with a screen recording.
+func timeOfDay() -> String {
+    let f = DateFormatter()
+    f.dateFormat = "HH:mm:ss.S"
+    return f.string(from: Date())
+}
+
 /// A white-on-black mask made bigger by `radius` pixels.
 func grown(_ mask: CIImage, by radius: Double) -> CIImage {
     mask.clampedToExtent().applyingFilter("CIMorphologyMaximum", parameters: [kCIInputRadiusKey: radius])
@@ -237,7 +244,7 @@ final class JumpDirector {
         guard steps.phase != logged else { return }
         logged = steps.phase
         let name = "\(steps.phase)".split(separator: "(").first ?? ""
-        print(String(format: "jump: %@ at %.2f s%@", String(name), now, extra))
+        print(String(format: "%@ jump: %@ at %.2f s%@", timeOfDay(), String(name), now, extra))
     }
 
     init(context: CIContext) {

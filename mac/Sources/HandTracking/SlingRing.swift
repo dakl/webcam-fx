@@ -7,7 +7,7 @@ import Foundation
 public enum HandShape {
     static let extendedRatio: Float = 1.15  // tip at least this much farther from the wrist than the middle joint
     static let curledRatio: Float = 0.95  // tip nearer to the wrist than this times the middle joint
-    static let thumbOutCm: Float = 4.5  // thumb tip at least this far from the index knuckle
+    static let thumbOutCm: Float = 3.5  // thumb tip at least this far from the index knuckle
 
     /// Tip and middle joint (PIP) of index, middle, ring and little finger.
     static let fingers = [(tip: 8, pip: 6), (tip: 12, pip: 10), (tip: 16, pip: 14), (tip: 20, pip: 18)]
@@ -149,16 +149,20 @@ public struct SnapDetector {
     public static let touchCm: Float = 3  // thumb and middle tips closer than this: ready
     public static let apartCm: Float = 4.5  // after the snap, at least this far apart
     public static let withinSeconds = 0.35  // the after-pose must come this soon after the touch
+    public static let maxWristMove: Float = 0.06  // share of the picture's height: a snap moves the fingers, not the hand
 
     private var touchedAt: Double?
+    private var touchedWrist = SIMD2<Float>()
 
     public init() {}
 
-    /// Feed one frame of a hand, unsmoothed; return true on the frame of a snap.
-    public mutating func update(_ hand: Hand, now: Double) -> Bool {
+    /// Feed one frame of a hand, unsmoothed; return true on the frame of a snap. A hand that drops or
+    /// relaxes can touch thumb and middle finger and open them again, so the wrist must stay still.
+    public mutating func update(_ hand: Hand, imageHeight: Float, now: Double) -> Bool {
         let gap = HandShape.flatCm(hand.world[4], hand.world[12])
+        let wrist = SIMD2(hand.landmarks[0].x, hand.landmarks[0].y)
         if gap < Self.touchCm {
-            touchedAt = now
+            (touchedAt, touchedWrist) = (now, wrist)
             return false
         }
         guard let t = touchedAt, now - t <= Self.withinSeconds else {
@@ -167,7 +171,8 @@ public struct SnapDetector {
         }
         guard gap > Self.apartCm, HandShape.isCurled(hand, finger: 1) else { return false }
         touchedAt = nil
-        return true
+        let moved = wrist - touchedWrist
+        return (moved * moved).sum().squareRoot() <= Self.maxWristMove * imageHeight
     }
 
     public mutating func reset() { touchedAt = nil }
@@ -195,6 +200,7 @@ public struct SlingRing {
     public static let maxRadius: Float = 0.48  // share of the picture's height
     public static let openSeconds = 0.6
     public static let closeSeconds = 0.4
+    public static let snapAfterSeconds = 1.0  // no snap this soon after a circle: the hand is still settling
 
     public enum Event: Equatable { case opened, grew, closing }
 
@@ -203,6 +209,7 @@ public struct SlingRing {
     private var heldUntil: [Bool: Double] = [:]  // a hand counts as posed until then, by isRight
     private var lastSeen: [Bool: Double] = [:]
     private var lastNow = 0.0
+    private var lastCircleAt = -Double.infinity
 
     /// What the gesture saw on the last frame, for the terminal: pose changes, arming, missed circles.
     public private(set) var notes: [String] = []
@@ -275,7 +282,8 @@ public struct SlingRing {
             for side in [true, false] { loops[side]?.reset() }
         }
         if portal != nil, portal?.closingAt == nil {
-            for hand in raw where snaps[hand.isRight, default: .init()].update(hand, now: now) {
+            for hand in raw where snaps[hand.isRight, default: .init()].update(hand, imageHeight: imageHeight, now: now) {
+                guard now - lastCircleAt >= Self.snapAfterSeconds else { continue }
                 portal?.closingAt = now
                 event = .closing
             }
@@ -284,6 +292,7 @@ public struct SlingRing {
     }
 
     private mutating func drew(_ loop: Loop, imageHeight: Float, now: Double) -> Event {
+        lastCircleAt = now
         let maxRadius = Self.maxRadius * imageHeight
         if var p = portal, p.closingAt == nil {
             p.radius = min(p.radius * Self.growth, maxRadius)
