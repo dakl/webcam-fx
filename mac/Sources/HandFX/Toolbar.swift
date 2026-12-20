@@ -5,6 +5,7 @@ import PixelGrid
 /// frame, and the status (fps, hands, camera). `refresh()` shows changes made by pinches and keys too.
 final class Toolbar: NSView {
     private let mode = NSSegmentedControl(labels: ["Frame", "Portal"], trackingMode: .selectOne, target: nil, action: nil)
+    private let jump = NSButton(title: JumpButton.idle.title, target: nil, action: nil)  // portal mode only
     private let effectLabel = NSTextField(labelWithString: "Effect")
     private let effect = NSPopUpButton()
     private let palette = NSPopUpButton()  // pixel art only
@@ -36,7 +37,8 @@ final class Toolbar: NSView {
         colour.addItems(withTitles: AsciiArt.Colour.allCases.map(\.rawValue))
         columns.addItems(withTitles: AsciiArt.columnChoices.map { "\($0) columns" })
         for (control, action) in [
-            (mode as NSControl, #selector(pickMode)), (effect, #selector(pickEffect)), (palette, #selector(pickPalette)),
+            (mode as NSControl, #selector(pickMode)), (jump, #selector(pressJump)), (effect, #selector(pickEffect)),
+            (palette, #selector(pickPalette)),
             (blocks, #selector(pickBlocks)), (characters, #selector(pickCharacters)),
             (colour, #selector(pickColour)), (columns, #selector(pickColumns)), (black, #selector(setBlack)),
             (gestures, #selector(setGestures)), (help, #selector(setHelp)),
@@ -57,7 +59,7 @@ final class Toolbar: NSView {
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         let stack = NSStackView(views: [
-            mode, effectLabel, effect, palette, blocks, characters, colour, columns, black, gestures, help,
+            mode, jump, effectLabel, effect, palette, blocks, characters, colour, columns, black, gestures, help,
             lock, removeFrame, tip, spacer, status,
         ])
         stack.spacing = 16
@@ -81,6 +83,9 @@ final class Toolbar: NSView {
         for view in [effectLabel, effect, black, lock, removeFrame, tip] as [NSView] where view.isHidden != c.portalMode {
             view.isHidden = c.portalMode
         }
+        if jump.isHidden == c.portalMode { jump.isHidden = !c.portalMode }
+        if jump.title != c.jumpPhase.title { jump.title = c.jumpPhase.title }
+        if jump.isEnabled == (c.jumpPhase == .returning) { jump.isEnabled = c.jumpPhase != .returning }
         if effect.indexOfSelectedItem != c.selected { effect.selectItem(at: c.selected) }
         let pixelArtOn = !c.portalMode && effects.all[c.selected].name == "pixel art"
         for popup in [palette, blocks] where popup.isHidden == pixelArtOn { popup.isHidden = !pixelArtOn }
@@ -108,6 +113,7 @@ final class Toolbar: NSView {
     }
 
     @objc private func pickMode() { camera.setPortalMode(mode.selectedSegment == 1) }
+    @objc private func pressJump() { camera.pressJump() }
     @objc private func pickEffect() { camera.select(effect.indexOfSelectedItem) }
     @objc private func pickPalette() { camera.setPalette(palette.indexOfSelectedItem) }
     @objc private func pickBlocks() { camera.setBlocksAcross(PixelArt.blockChoices[blocks.indexOfSelectedItem]) }

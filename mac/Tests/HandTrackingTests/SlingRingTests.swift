@@ -72,6 +72,25 @@ final class LoopDetectorTests: XCTestCase {
         XCTAssertEqual(found[0].radius, 80, accuracy: 6)
     }
 
+    func testAlmostClosedCircleIsALoop() {
+        var detector = LoopDetector()
+        let found = circle(center: [400, 300], radius: 80, steps: 30, turns: 0.88).enumerated().compactMap {
+            detector.update($1, imageHeight: 720, now: Double($0) / 30)
+        }
+
+        XCTAssertEqual(found.count, 1)
+    }
+
+    func testMissSaysWhichCheckFailed() {
+        var detector = LoopDetector()
+        for (i, p) in circle(center: [400, 300], radius: 10, steps: 30).enumerated() {
+            _ = detector.update(p, imageHeight: 720, now: Double(i) / 30)
+        }
+        let miss = detector.miss(imageHeight: 720) ?? ""
+
+        XCTAssertTrue(miss.contains("radius 10 px (min 29) NO"), miss)
+    }
+
     func testHalfCircleIsNotALoop() {
         var detector = LoopDetector()
         let found = circle(center: [400, 300], radius: 80, steps: 15, turns: 0.5).enumerated().compactMap {
@@ -114,30 +133,38 @@ final class SnapDetectorTests: XCTestCase {
 
     func testTouchThenMiddleFoldedSoonAfterIsASnap() {
         var snap = SnapDetector()
-        _ = snap.update(touching, now: 0)
+        _ = snap.update(touching, imageHeight: 720, now: 0)
 
-        XCTAssertTrue(snap.update(snapped, now: 0.1))
+        XCTAssertTrue(snap.update(snapped, imageHeight: 720, now: 0.1))
     }
 
     func testMiddleFoldedLongAfterTheTouchIsNotASnap() {
         var snap = SnapDetector()
-        _ = snap.update(touching, now: 0)
+        _ = snap.update(touching, imageHeight: 720, now: 0)
 
-        XCTAssertFalse(snap.update(snapped, now: 1.0))
+        XCTAssertFalse(snap.update(snapped, imageHeight: 720, now: 1.0))
     }
 
     func testMiddleFoldedWithoutATouchIsNotASnap() {
         var snap = SnapDetector()
 
-        XCTAssertFalse(snap.update(snapped, now: 0))
+        XCTAssertFalse(snap.update(snapped, imageHeight: 720, now: 0))
+    }
+
+    func testTouchThenOpenWhileTheHandDropsIsNotASnap() {
+        var snap = SnapDetector()
+        _ = snap.update(touching, imageHeight: 720, now: 0)
+        let dropped = hand(out: [true, false, true, true], thumbTip: [-0.06, -0.14, 0], at: [640, 520])
+
+        XCTAssertFalse(snap.update(dropped, imageHeight: 720, now: 0.1))
     }
 
     func testHoldingTheAfterPoseSnapsOnce() {
         var snap = SnapDetector()
-        _ = snap.update(touching, now: 0)
-        _ = snap.update(snapped, now: 0.1)
+        _ = snap.update(touching, imageHeight: 720, now: 0)
+        _ = snap.update(snapped, imageHeight: 720, now: 0.1)
 
-        XCTAssertFalse(snap.update(snapped, now: 0.15))
+        XCTAssertFalse(snap.update(snapped, imageHeight: 720, now: 0.15))
     }
 }
 
@@ -192,6 +219,49 @@ final class SlingRingTests: XCTestCase {
         XCTAssertNil(ring.portal)
     }
 
+    /// Pose for a few frames, then a circle drawn with `drawing(i)` as the right hand at step i (nil: lost).
+    private func circleAfterPose(_ ring: inout SlingRing, drawing: (Int, SIMD2<Float>) -> Hand?) {
+        let still = hand(isRight: false, at: [900, 360])
+        var now = 0.0
+        for _ in 0..<4 {
+            _ = ring.update(smoothed: [hand(at: [480, 300]), still], raw: [], imageHeight: 720, now: now)
+            now += 1.0 / 30
+        }
+        for (i, p) in circle(center: [400, 300], radius: 80, steps: 30).dropFirst().enumerated() {
+            let hands = [drawing(i, p), still].compactMap { $0 }
+            _ = ring.update(smoothed: hands, raw: [], imageHeight: 720, now: now)
+            now += 1.0 / 30
+        }
+    }
+
+    func testCircleStillOpensWhenTheDrawingHandLosesTheShape() {
+        var ring = SlingRing()
+        // Halfway round, ring and little finger come out: not the pose, but the index still points.
+        circleAfterPose(&ring) { i, p in hand(out: i < 10 ? [true, true, false, false] : [true, true, true, true], at: p) }
+
+        XCTAssertNotNil(ring.portal)
+    }
+
+    func testCircleStillOpensAfterAShortTrackingDropout() {
+        var ring = SlingRing()
+        circleAfterPose(&ring) { i, p in (12..<17).contains(i) ? nil : hand(at: p) }
+
+        XCTAssertNotNil(ring.portal)
+    }
+
+    func testAFistEndsThePoseAfterTheHoldTime() {
+        var ring = SlingRing()
+        let still = hand(isRight: false, at: [900, 360])
+        let fist = hand(out: [false, false, false, false], at: [480, 300])
+        for i in 0..<4 { _ = ring.update(smoothed: [hand(at: [480, 300]), still], raw: [], imageHeight: 720, now: Double(i) / 30) }
+        XCTAssertTrue(ring.armed)
+        _ = ring.update(smoothed: [fist, still], raw: [], imageHeight: 720, now: 0.5)
+        XCTAssertTrue(ring.armed)  // within the hold time
+        _ = ring.update(smoothed: [fist, still], raw: [], imageHeight: 720, now: 0.2 + SlingRing.holdSeconds)
+
+        XCTAssertFalse(ring.armed)
+    }
+
     func testPortalStaysOpenWhenHandsDrop() {
         var ring = SlingRing()
         _ = drawCircles(&ring, turns: 1)
@@ -199,6 +269,46 @@ final class SlingRingTests: XCTestCase {
 
         XCTAssertNotNil(ring.portal)
         XCTAssertEqual(ring.openness(now: 5), 1)
+    }
+
+    func testSnapRightAfterTheCircleDoesNotCloseThePortal() {
+        var ring = SlingRing()
+        _ = drawCircles(&ring, turns: 1)  // ends at about 1.13 s
+        let touching = hand(out: [true, true, true, true], thumbTip: [-0.01, -0.175, 0])
+        let snapped = hand(out: [true, false, true, true], thumbTip: [-0.06, -0.14, 0])
+        _ = ring.update(smoothed: [touching], raw: [touching], imageHeight: 720, now: 1.3)
+        let event = ring.update(smoothed: [snapped], raw: [snapped], imageHeight: 720, now: 1.4)
+
+        XCTAssertNil(event)
+        XCTAssertNil(ring.portal?.closingAt)
+    }
+
+    func testSnapCanReportTheHandAndLeaveThePortalOpen() {
+        var ring = SlingRing()
+        ring.snapCloses = false
+        _ = drawCircles(&ring, turns: 1)
+        let touching = hand(out: [true, true, true, true], isRight: false, thumbTip: [-0.01, -0.175, 0])
+        let snapped = hand(out: [true, false, true, true], isRight: false, thumbTip: [-0.06, -0.14, 0])
+        _ = ring.update(smoothed: [touching], raw: [touching], imageHeight: 720, now: 5)
+        let event = ring.update(smoothed: [snapped], raw: [snapped], imageHeight: 720, now: 5.1)
+
+        XCTAssertEqual(event, .snapped(isRight: false))
+        XCTAssertNil(ring.portal?.closingAt)
+    }
+
+    func testASecondSnapSoonAfterDoesNothing() {
+        var ring = SlingRing()
+        ring.snapCloses = false
+        let touching = hand(out: [true, true, true, true], thumbTip: [-0.01, -0.175, 0])
+        let snapped = hand(out: [true, false, true, true], thumbTip: [-0.06, -0.14, 0])
+        func snap(at t: Double) -> SlingRing.Event? {
+            _ = ring.update(smoothed: [touching], raw: [touching], imageHeight: 720, now: t)
+            return ring.update(smoothed: [snapped], raw: [snapped], imageHeight: 720, now: t + 0.1)
+        }
+
+        XCTAssertEqual(snap(at: 5), .snapped(isRight: true))
+        XCTAssertNil(snap(at: 5.5))
+        XCTAssertEqual(snap(at: 5 + SlingRing.snapRepeatSeconds), .snapped(isRight: true))
     }
 
     func testSnapClosesThePortal() {

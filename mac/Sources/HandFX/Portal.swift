@@ -10,10 +10,26 @@ import Vision
 /// Positions are image pixels, origin top-left, like the hand points; Core Image's origin is bottom-left.
 final class PortalRenderer {
     private let context: CIContext
-    private let beach: BeachVideo?
+    /// The places to see through the portal; a new portal shows one at random.
+    private enum Place {
+        case video(String, BeachVideo)
+        case still(String, CIImage)
+
+        var name: String {
+            switch self {
+            case .video(let name, _), .still(let name, _): name
+            }
+        }
+    }
+    private let places: [Place]
+    private var current = 0
+    private var shownFor: Double?  // the openedAt of the portal the current place is for
+    private var freeze = false  // a still of each video instead of the playing video
+    /// The next new portal keeps the place: the way back from a jump leads from where you went.
+    var keepNextPlace = false
+    private var stills: [Int: CIImage] = [:]
     private var sparks = Sparks()
     private var lastTime: Double?
-    private var frozen: CIImage?  // one video picture instead of the playing video
     private let segmentation: VNGeneratePersonSegmentationRequest = {
         let r = VNGeneratePersonSegmentationRequest()
         r.qualityLevel = .balanced
@@ -21,13 +37,43 @@ final class PortalRenderer {
         return r
     }()
 
-    init(context: CIContext, video: URL?) {
+    /// `video` and the videos and pictures in `folder`; the ten drawn places only when there are none.
+    init(context: CIContext, video: URL?, folder: URL?) {
         self.context = context
-        beach = video.flatMap(BeachVideo.init(url:))
+        var places: [Place] = []
+        var files = video.map { [$0] } ?? []
+        if let folder, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) {
+            files += names.sorted().map { folder.appendingPathComponent($0) }
+        }
+        for url in files {
+            let name = url.deletingPathExtension().lastPathComponent
+            switch url.pathExtension.lowercased() {
+            case "mp4", "mov", "m4v": if let v = BeachVideo(url: url) { places.append(.video(name, v)) }
+            case "jpg", "jpeg", "png", "heic": if let i = CIImage(contentsOf: url) { places.append(.still(name, i)) }
+            default: break
+            }
+        }
+        if places.isEmpty { places = PortalScenes.all.map { .still($0.name, $0.image) } }
+        self.places = places
     }
 
-    /// Use one picture from the video, for a still render.
-    func freezeVideo() { frozen = beach?.still() }
+    /// Use one picture from each video, for a still render.
+    func freezeVideo() { freeze = true }
+
+    /// The place the portal shows now.
+    var placeName: String { places[current].name }
+
+    /// A new portal: another place, at random, not the one before.
+    private func pickPlace() {
+        if case .video(_, let v) = places[current] { v.pause() }
+        if places.count > 1 {
+            var next = current
+            while next == current { next = Int.random(in: 0..<places.count) }
+            current = next
+        }
+        if case .video(_, let v) = places[current] { v.play() }
+        print("\(timeOfDay()) portal: \(places[current].name)")
+    }
 
     /// The person in the camera picture as a white-on-black mask the size of `picture`.
     func personMask(_ buffer: CVPixelBuffer) -> CIImage? {
@@ -60,16 +106,30 @@ final class PortalRenderer {
     func step(_ portal: Portal, openness: Float, now: Double) {
         let dt = Float(min(max(now - (lastTime ?? now), 0), 0.1))
         lastTime = now
+        if shownFor != portal.openedAt {
+            shownFor = portal.openedAt
+            if keepNextPlace {
+                keepNextPlace = false
+                if case .video(_, let v) = places[current] { v.play() }
+                print("\(timeOfDay()) portal: \(places[current].name) again")
+            } else {
+                pickPlace()
+            }
+        }
         sparks.step(dt: dt, portal: portal, openness: openness)
     }
 
-    func render(_ picture: CIImage, portal: Portal, openness: Float, person: CIImage?, now: Double) -> CIImage {
+    /// `traveller` (you, cut out, during a jump) goes in front of everything, as `person` does, so the
+    /// portal stays behind you when a jump starts.
+    func render(
+        _ picture: CIImage, portal: Portal, openness: Float, person: CIImage?, traveller: CIImage? = nil, now: Double
+    ) -> CIImage {
         let extent = picture.extent
         let h = extent.height
         let open = easeOutBack(openness)
         let ry = CGFloat(portal.radius * open)
         let rx = ry * 0.8
-        guard ry > 1 else { return picture }
+        guard ry > 1 else { return traveller.map { $0.composited(over: picture) } ?? picture }
         let c = CGPoint(x: CGFloat(portal.center.x), y: h - CGFloat(portal.center.y))
 
         // Orange light on the room, strongest near the rim.
@@ -96,6 +156,7 @@ final class PortalRenderer {
             .cropped(to: extent)
 
         // The person in front, lit a little by the portal.
+        if let traveller { return traveller.composited(over: withFire).cropped(to: extent) }
         guard let person else { return withFire }
         let litPerson = spill.applyingFilter(
             "CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.6)]
@@ -107,27 +168,20 @@ final class PortalRenderer {
 
     /// The video frame (or a drawn beach without one), scaled to cover `rect` and centred on it.
     private func beachImage(now: Double, covering rect: CGRect) -> CIImage {
-        let frame = frozen ?? beach?.frame() ?? drawnBeach
+        let frame: CIImage
+        switch places[current] {
+        case .still(_, let image): frame = image
+        case .video(_, let video) where freeze:
+            if stills[current] == nil { stills[current] = video.still() }
+            frame = stills[current] ?? PortalScenes.all[0].image
+        case .video(_, let video): frame = video.frame() ?? PortalScenes.all[0].image
+        }
         let e = frame.extent
         let scale = max(rect.width / e.width, rect.height / e.height) * 1.15
         let scaled = frame.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
         let s = scaled.extent
         return scaled.transformed(by: CGAffineTransform(translationX: rect.midX - s.midX, y: rect.midY - s.midY))
     }
-
-    /// Sky, sea and sand, for before a video is set.
-    private let drawnBeach: CIImage = {
-        let size = CGRect(x: 0, y: 0, width: 640, height: 640)
-        func band(_ y0: CGFloat, _ y1: CGFloat, _ a: CIColor, _ b: CIColor) -> CIImage {
-            let g = CIFilter.linearGradient()
-            (g.point0, g.point1, g.color0, g.color1) = (CGPoint(x: 0, y: y0), CGPoint(x: 0, y: y1), a, b)
-            return g.outputImage!.cropped(to: CGRect(x: 0, y: y0, width: 640, height: y1 - y0))
-        }
-        let sky = band(400, 640, CIColor(red: 0.62, green: 0.85, blue: 0.98), CIColor(red: 0.2, green: 0.55, blue: 0.92))
-        let sea = band(230, 400, CIColor(red: 0.0, green: 0.55, blue: 0.62), CIColor(red: 0.1, green: 0.75, blue: 0.8))
-        let sand = band(0, 230, CIColor(red: 0.93, green: 0.82, blue: 0.6), CIColor(red: 0.98, green: 0.9, blue: 0.72))
-        return sky.composited(over: sea).composited(over: sand).cropped(to: size)
-    }()
 }
 
 /// A radial gradient from `colour` at `inner` to clear at `outer`.
@@ -142,7 +196,7 @@ private func radial(_ c: CGPoint, inner: CGFloat, outer: CGFloat, colour: CIColo
 }
 
 /// 0 → 1 with a small overshoot, so the portal pops open.
-private func easeOutBack(_ t: Float) -> Float {
+func easeOutBack(_ t: Float) -> Float {
     let k: Float = 1.4
     let u = t - 1
     return 1 + (k + 1) * u * u * u + k * u * u
@@ -286,8 +340,10 @@ private final class BeachVideo {
         player = AVPlayer(playerItem: item)
         player.isMuted = true
         player.actionAtItemEnd = .pause
-        player.play()
     }
+
+    func play() { player.play() }
+    func pause() { player.pause() }
 
     func frame() -> CIImage? {
         if player.rate == 0 {  // at the end: start again
